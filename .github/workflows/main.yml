@@ -1,0 +1,85 @@
+name: Build SwipeXCloud WWM v3 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.7'
+
+      - name: Accept Android SDK Licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Extract Project From Uploaded Document
+        run: |
+          python3 - << 'PY'
+          import os, re, textwrap, zipfile, xml.etree.ElementTree as ET
+          def read_doc(p):
+              if p.lower().endswith('.docx'):
+                  with zipfile.ZipFile(p) as z:
+                      r = ET.fromstring(z.read('word/document.xml'))
+                      out = []
+                      for para in r.iter():
+                          if para.tag.endswith('}p'):
+                              s = ''
+                              for e in para.iter():
+                                  if e.tag.endswith('}t') and e.text: s += e.text
+                                  elif e.tag.endswith('}br'): s += '\n'
+                                  elif e.tag.endswith('}tab'): s += '    '
+                              out.append(s)
+                      return '\n'.join(out)
+              return open(p, 'r', encoding='utf-8', errors='ignore').read()
+          src = None
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', '.github')]
+              for fn in files:
+                  p = os.path.join(root, fn)
+                  try:
+                      t = read_doc(p)
+                      if 'MainActivity.java' in t and 'controller.js' in t:
+                          src = (p, t); break
+                  except Exception: pass
+              if src: break
+          assert src, 'Uploaded code document not found in repo!'
+          print('Using document:', src[0])
+          t = src[1].replace('\ufeff', '').replace('\r\n', '\n').replace('\u00a0', ' ')
+          for a, b in [('\u2018', "'"), ('\u2019', "'"), ('\u201c', '"'), ('\u201d', '"'), ('\u00ab', '<<')]:
+              t = t.replace(a, b)
+          lines, i, n = t.splitlines(), 0, 0
+          while i < len(lines):
+              m = re.match(r"^\s*cat\s+<<\s*['\"]?EOF['\"]?\s*>\s*(\S+)\s*$", lines[i])
+              if m:
+                  path, buf, i = m.group(1), [], i + 1
+                  while i < len(lines) and not re.match(r"^\s*EOF\s*$", lines[i]):
+                      buf.append(lines[i]); i += 1
+                  os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+                  with open(path, 'w', encoding='utf-8') as f:
+                      f.write(textwrap.dedent('\n'.join(buf)).lstrip('\n') + '\n')
+                  print('Wrote:', path); n += 1
+              i += 1
+          assert n >= 7, f'Only extracted {n} files from {src[0]}'
+          PY
+
+      - name: Build Debug APK
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk SwipeXCloud-WWM-v3.apk
+
+      - name: Upload APK directly
+        uses: actions/upload-artifact@v7
+        with:
+          path: SwipeXCloud-WWM-v3.apk
+          archive: false
