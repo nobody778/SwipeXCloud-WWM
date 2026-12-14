@@ -16,13 +16,6 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.7'
-
-      - name: Accept Android SDK Licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-
       - name: Extract Project From Uploaded Document
         run: |
           python3 - << 'PY'
@@ -54,7 +47,6 @@ jobs:
                   except Exception: pass
               if src: break
           assert src, 'Uploaded code document not found in repo!'
-          print('Using document:', src[0])
           t = src[1].replace('\ufeff', '').replace('\r\n', '\n').replace('\u00a0', ' ')
           for a, b in [('\u2018', "'"), ('\u2019', "'"), ('\u201c', '"'), ('\u201d', '"'), ('\u00ab', '<<')]:
               t = t.replace(a, b)
@@ -70,13 +62,46 @@ jobs:
                       f.write(textwrap.dedent('\n'.join(buf)).lstrip('\n') + '\n')
                   print('Wrote:', path); n += 1
               i += 1
-          assert n >= 7, f'Only extracted {n} files from {src[0]}'
+          assert n >= 7, f'Only extracted {n} files'
+          m = open('app/src/main/AndroidManifest.xml', encoding='utf-8').read()
+          if 'package=' not in m:
+              m = m.replace('<manifest', '<manifest package="com.swipexcloud.wwm.v3"', 1)
+          m = m.replace('android:name=".MainActivity"', 'android:name="com.swipexcloud.wwm.MainActivity"')
+          os.makedirs('build', exist_ok=True)
+          with open('build/AndroidManifest.xml', 'w', encoding='utf-8') as f:
+              f.write(m)
           PY
 
-      - name: Build Debug APK
+      - name: Build & Sign APK Directly
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk SwipeXCloud-WWM-v3.apk
+          set -e
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          [ -d "$BT" ] || BT="$(ls -d "$ANDROID_HOME"/build-tools/35.* "$ANDROID_HOME"/build-tools/* | head -n 1)"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          [ -f "$ANDROID_JAR" ] || ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | tail -n 1)"
+          mkdir -p build/classes build/dex
+          "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
+          "$BT/aapt2" link -o build/base.apk -I "$ANDROID_JAR" \
+            --manifest build/AndroidManifest.xml \
+            --min-sdk-version 24 --target-sdk-version 35 \
+            --version-code 30 --version-name "3.0-WWM" \
+            -A app/src/main/assets build/res.zip
+          javac -source 11 -target 11 -cp "$ANDROID_JAR" -d build/classes \
+            app/src/main/java/com/swipexcloud/wwm/MainActivity.java
+          find build/classes -name '*.class' -print0 | xargs -0 \
+            "$BT/d8" --min-api 24 --lib "$ANDROID_JAR" --output build/dex
+          (cd build/dex && zip -q ../base.apk classes.dex)
+          "$BT/zipalign" -f -p 4 build/base.apk build/aligned.apk
+          keytool -genkeypair -keystore build/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=SwipeXCloud,O=WWM,C=US"
+          "$BT/apksigner" sign --ks build/debug.keystore \
+            --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --out SwipeXCloud-WWM-v3.apk build/aligned.apk
+          "$BT/apksigner" verify --verbose SwipeXCloud-WWM-v3.apk
+          unzip -l SwipeXCloud-WWM-v3.apk
 
       - name: Upload APK directly
         uses: actions/upload-artifact@v7
