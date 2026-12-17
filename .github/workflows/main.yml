@@ -1,4 +1,4 @@
-name: Build SwipeXCloud WWM v3.1 APK
+name: Build SwipeXCloud Multi v4.0 APK
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Extract & Patch Explore/Battle Layouts
+      - name: Extract v4.0 Files from Uploaded Doc
         run: |
           python3 - << 'PY'
           import os, re, textwrap, zipfile, xml.etree.ElementTree as ET
@@ -42,11 +42,11 @@ jobs:
                   p = os.path.join(root, fn)
                   try:
                       t = read_doc(p)
-                      if 'MainActivity.java' in t and 'controller.js' in t:
+                      if 'com.swipexcloud.multi.v4' in t and 'controller.js' in t:
                           src = (p, t); break
                   except Exception: pass
               if src: break
-          assert src, 'Uploaded code document not found!'
+          assert src, 'v4.0 source doc not found in repo!'
           t = src[1].replace('\ufeff', '').replace('\r\n', '\n').replace('\u00a0', ' ')
           for a, b in [('\u2018', "'"), ('\u2019', "'"), ('\u201c', '"'), ('\u201d', '"'), ('\u00ab', '<<')]:
               t = t.replace(a, b)
@@ -62,38 +62,8 @@ jobs:
                       f.write(textwrap.dedent('\n'.join(buf)).lstrip('\n') + '\n')
                   n += 1
               i += 1
-          assert n >= 7, f'Only extracted {n} files'
-
-          def patch(s, old, new):
-              assert old in s, f'Patch target missing: {old[:50]}'
-              return s.replace(old, new, 1)
-
-          js_path = 'app/src/main/assets/controller.js'
-          js = open(js_path, encoding='utf-8').read()
-          js = patch(js, "var VERSION = 'WWM v3.0';", "var VERSION = 'WWM v3.1';")
-          js = patch(js, "var STORAGE_KEY = 'sxc_wwm_v3_0';", "var STORAGE_KEY = 'sxc_wwm_v3_1';")
-          js = patch(js, "var config = loadConfig();", "var EXPLORE_DEFAULTS={atk:1,dodge:1,jump:1,heavy:1,lock:1,view:1};function ensureExplore(c){if(!c.layoutMode)c.layoutMode='explore';for(var j=0;j<c.buttons.length;j++){if(typeof c.buttons[j].explore!=='boolean')c.buttons[j].explore=!!EXPLORE_DEFAULTS[c.buttons[j].id];}}var config = loadConfig();ensureExplore(config);")
-          js = patch(js, "el.style.display = (!b.visible && !editMode) ? 'none' : 'flex';", "var activeInMode = b.visible && (config.layoutMode === 'battle' || !!b.explore); el.style.display = (!activeInMode && !editMode) ? 'none' : 'flex';")
-          js = patch(js, "(editMode && !b.visible ? ' hidden-in-edit' : '');", "(editMode && !activeInMode ? ' hidden-in-edit' : '');")
-          js = patch(js, "var visBtn = editBarEl.querySelector('#sxc-edit-vis');", "var visBtn = editBarEl.querySelector('#sxc-edit-vis'); var expBtn = editBarEl.querySelector('#sxc-edit-exp');")
-          js = patch(js, "visBtn.disabled = true;", "visBtn.disabled = true; expBtn.disabled = true;")
-          js = patch(js, "visBtn.textContent = b.visible ? 'Hide Btn' : 'Show Btn';", "visBtn.textContent = b.visible ? 'Hide Btn' : 'Show Btn'; expBtn.disabled = false; expBtn.textContent = b.explore ? 'Explore: ON' : 'Explore: OFF';")
-          js = patch(js, "var toggleBtn = topBarEl.querySelector('#sxc-btn-toggle');", "var modeBtn = topBarEl.querySelector('#sxc-btn-mode'); if(modeBtn){var isB=config.layoutMode==='battle';modeBtn.textContent=isB?'BATTLE':'EXPLORE';modeBtn.style.background=isB?'rgba(220,38,38,0.65)':'rgba(14,165,233,0.5)';modeBtn.style.borderColor=isB?'#f87171':'#38bdf8';modeBtn.style.color='#fff';} var toggleBtn = topBarEl.querySelector('#sxc-btn-toggle');")
-          js = patch(js, '<button id="sxc-btn-toggle">HIDE</button>', '<button id="sxc-btn-mode">EXPLORE</button><button id="sxc-btn-toggle">HIDE</button>')
-          js = patch(js, "topBarEl.querySelector('#sxc-btn-toggle').addEventListener('click', function (e) {", "topBarEl.querySelector('#sxc-btn-mode').addEventListener('click', function (e) { e.stopPropagation(); config.layoutMode = config.layoutMode === 'explore' ? 'battle' : 'explore'; if (!config.overlayVisible) config.overlayVisible = true; releaseAllInputs(); saveConfig(); refreshAllButtonVisuals(); syncOverlayVisibility(); }); topBarEl.querySelector('#sxc-btn-toggle').addEventListener('click', function (e) {")
-          js = patch(js, '<button id="sxc-edit-vis">Hide Btn</button>', '<button id="sxc-edit-exp">Explore: ON</button><button id="sxc-edit-vis">Hide Btn</button>')
-          js = patch(js, "editBarEl.querySelector('#sxc-edit-vis').addEventListener('click', function () {", "editBarEl.querySelector('#sxc-edit-exp').addEventListener('click', function () { var b = getSelectedBtn(); if (!b) return; b.explore = !b.explore; saveConfig(); refreshAllButtonVisuals(); syncEditBar(); }); editBarEl.querySelector('#sxc-edit-vis').addEventListener('click', function () {")
-          js = patch(js, "config = getDefaultConfig();", "config = getDefaultConfig(); ensureExplore(config);")
-          with open(js_path, 'w', encoding='utf-8') as f:
-              f.write(js)
-
-          m = open('app/src/main/AndroidManifest.xml', encoding='utf-8').read()
-          if 'package=' not in m:
-              m = m.replace('<manifest', '<manifest package="com.swipexcloud.wwm.v31"', 1)
-          m = m.replace('android:name=".MainActivity"', 'android:name="com.swipexcloud.wwm.MainActivity"')
-          os.makedirs('build', exist_ok=True)
-          with open('build/AndroidManifest.xml', 'w', encoding='utf-8') as f:
-              f.write(m)
+          assert n >= 4, f'Only extracted {n} files'
+          print(f'Extracted {n} files from {src[0]}')
           PY
           node --check app/src/main/assets/controller.js
 
@@ -107,12 +77,12 @@ jobs:
           mkdir -p build/classes build/dex
           "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
           "$BT/aapt2" link -o build/base.apk -I "$ANDROID_JAR" \
-            --manifest build/AndroidManifest.xml \
+            --manifest app/src/main/AndroidManifest.xml \
             --min-sdk-version 24 --target-sdk-version 35 \
-            --version-code 31 --version-name "3.1-WWM" \
+            --version-code 40 --version-name "4.0-Multi" \
             -A app/src/main/assets build/res.zip
           javac -source 11 -target 11 -cp "$ANDROID_JAR" -d build/classes \
-            app/src/main/java/com/swipexcloud/wwm/MainActivity.java
+            app/src/main/java/com/swipexcloud/multi/v4/MainActivity.java
           find build/classes -name '*.class' -print0 | xargs -0 \
             "$BT/d8" --min-api 24 --lib "$ANDROID_JAR" --output build/dex
           (cd build/dex && zip -q ../base.apk classes.dex)
@@ -120,15 +90,17 @@ jobs:
           keytool -genkeypair -keystore build/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=SwipeXCloud,O=WWM,C=US"
+            -dname "CN=SwipeXCloud,O=Multi,C=US"
           "$BT/apksigner" sign --ks build/debug.keystore \
             --ks-pass pass:android --key-pass pass:android \
             --ks-key-alias androiddebugkey \
-            --out SwipeXCloud-WWM-v3.1.apk build/aligned.apk
-          "$BT/apksigner" verify --verbose SwipeXCloud-WWM-v3.1.apk
+            --out SwipeXCloud-Multi-v4.0.apk build/aligned.apk
+          "$BT/apksigner" verify --verbose SwipeXCloud-Multi-v4.0.apk
 
       - name: Upload APK directly
         uses: actions/upload-artifact@v7
         with:
-          path: SwipeXCloud-WWM-v3.1.apk
+          name: SwipeXCloud-Multi-v4.0
+          path: SwipeXCloud-Multi-v4.0.apk
           archive: false
+          
