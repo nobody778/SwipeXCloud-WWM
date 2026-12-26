@@ -483,7 +483,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
   'use strict';
 
 
-  var VERSION = 'Multi v4.0';
+  var VERSION = 'Multi v4.1';
   var STORAGE_KEY = 'sxc_multi_v4_0';
 
 
@@ -507,14 +507,18 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   var axes = [0, 0, 0, 0];
   var padDirty = true;
+  var padSnapshotDirty = true;
+  var padSnapshot = null;
+  var lastPadTimestamp = performance.now();
   var padConnectedFired = false;
+  var lastGamepadConnectedAt = 0;
 
 
   var virtualGamepad = {
     id: 'Xbox 360 Controller (XInput STANDARD GAMEPAD)',
     index: 0,
     connected: true,
-    timestamp: performance.now(),
+    timestamp: lastPadTimestamp,
     mapping: 'standard',
     axes: axes,
     buttons: buttons,
@@ -527,9 +531,51 @@ cat << 'EOF' > app/src/main/assets/controller.js
   };
 
 
+  function advancePadTimestamp(now) {
+    var ts = (typeof now === 'number' && isFinite(now)) ? now : performance.now();
+    if (ts <= lastPadTimestamp) ts = lastPadTimestamp + 0.01;
+    lastPadTimestamp = ts;
+    virtualGamepad.timestamp = ts;
+    padSnapshotDirty = true;
+    return ts;
+  }
+
+
   function touchPadTimestamp() {
-    virtualGamepad.timestamp = performance.now();
+    advancePadTimestamp(performance.now());
     padDirty = true;
+  }
+
+
+  function anyButtonActive() {
+    for (var i = 0; i < BTN_COUNT; i++) {
+      if (buttons[i].pressed) return true;
+    }
+    return false;
+  }
+
+
+  function getPadSnapshot() {
+    if (!padSnapshot || padSnapshotDirty) {
+      var btnSnap = new Array(BTN_COUNT);
+      for (var i = 0; i < BTN_COUNT; i++) {
+        var b = buttons[i];
+        btnSnap[i] = { pressed: b.pressed, touched: b.touched, value: b.value };
+      }
+      padSnapshot = {
+        id: virtualGamepad.id,
+        index: 0,
+        connected: true,
+        timestamp: lastPadTimestamp,
+        mapping: 'standard',
+        axes: [axes[0], axes[1], axes[2], axes[3]],
+        buttons: btnSnap,
+        hapticActuators: [],
+        vibrationActuator: virtualGamepad.vibrationActuator
+      };
+      padSnapshotDirty = false;
+    }
+    return padSnapshot;
   }
 
 
@@ -586,8 +632,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   function fireGamepadConnected() {
     try {
+      advancePadTimestamp(performance.now());
+      lastGamepadConnectedAt = performance.now();
       var ev = new Event('gamepadconnected');
-      Object.defineProperty(ev, 'gamepad', { value: virtualGamepad, enumerable: true });
+      Object.defineProperty(ev, 'gamepad', { value: getPadSnapshot(), enumerable: true });
       window.dispatchEvent(ev);
     } catch (e) {}
   }
@@ -601,34 +649,44 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
 
-  function installGamepadHook() {
-    var getter = function () {
-      return [virtualGamepad, null, null, null];
-    };
+  var gamepadGetter = function () {
+    return [getPadSnapshot(), null, null, null];
+  };
+
+
+  function defineGetterOn(target, prop) {
+    if (!target) return;
     try {
-      Object.defineProperty(navigator, 'getGamepads', {
-        value: getter,
+      if (target[prop] === gamepadGetter && Object.prototype.hasOwnProperty.call(target, prop)) return;
+    } catch (e) {}
+    try {
+      Object.defineProperty(target, prop, {
+        value: gamepadGetter,
         configurable: true,
         writable: true
       });
     } catch (e) {
       try {
-        Navigator.prototype.getGamepads = getter;
+        target[prop] = gamepadGetter;
       } catch (e2) {}
     }
-    try {
-      Object.defineProperty(navigator, 'webkitGetGamepads', {
-        value: getter,
-        configurable: true,
-        writable: true
-      });
-    } catch (e) {}
+  }
+
+
+  function installGamepadHook() {
+    defineGetterOn(navigator, 'getGamepads');
+    defineGetterOn(navigator, 'webkitGetGamepads');
+    if (typeof Navigator !== 'undefined' && Navigator.prototype) {
+      defineGetterOn(Navigator.prototype, 'getGamepads');
+      defineGetterOn(Navigator.prototype, 'webkitGetGamepads');
+    }
   }
 
 
   installGamepadHook();
   setTimeout(fireGamepadConnected, 800);
   setTimeout(fireGamepadConnected, 2500);
+  setTimeout(fireGamepadConnected, 5000);
 
 
   var ACTIONS = {
@@ -722,6 +780,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
 
+  function getDefaultRightStick(pid) {
+    if (pid === 'wwm') return { enabled: false, x: 50, y: 66, size: 108, sens: 1.0 };
+    if (pid === 'sb') return { enabled: false, x: 53, y: 70, size: 112, sens: 1.0 };
+    if (pid === 'sandrock') return { enabled: false, x: 53, y: 70, size: 112, sens: 1.0 };
+    return { enabled: false, x: 58, y: 68, size: 112, sens: 1.0 };
+  }
+
+
   function getDefaultProfile(pid) {
     var base = {
       camSens: 1.45,
@@ -732,6 +798,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       directTap: true,
       opacity: 0.88,
       layoutMode: PROFILE_META[pid] ? PROFILE_META[pid].defaultMode : 'full',
+      rightStick: getDefaultRightStick(pid),
       buttons: []
     };
 
@@ -879,6 +946,20 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (typeof p.directTap !== 'boolean') p.directTap = true;
     if (typeof p.opacity !== 'number') p.opacity = def.opacity;
     if (meta.modes.indexOf(p.layoutMode) === -1) p.layoutMode = meta.defaultMode;
+    if (!p.rightStick || typeof p.rightStick !== 'object') {
+      p.rightStick = getDefaultRightStick(pid);
+    } else {
+      var drs = getDefaultRightStick(pid);
+      if (typeof p.rightStick.enabled !== 'boolean') p.rightStick.enabled = drs.enabled;
+      if (typeof p.rightStick.x !== 'number' || !isFinite(p.rightStick.x)) p.rightStick.x = drs.x;
+      if (typeof p.rightStick.y !== 'number' || !isFinite(p.rightStick.y)) p.rightStick.y = drs.y;
+      if (typeof p.rightStick.size !== 'number' || !isFinite(p.rightStick.size)) p.rightStick.size = drs.size;
+      if (typeof p.rightStick.sens !== 'number' || !isFinite(p.rightStick.sens)) p.rightStick.sens = drs.sens;
+      p.rightStick.x = Math.max(8, Math.min(92, p.rightStick.x));
+      p.rightStick.y = Math.max(14, Math.min(90, p.rightStick.y));
+      p.rightStick.size = Math.max(76, Math.min(168, Math.round(p.rightStick.size)));
+      p.rightStick.sens = Math.max(0.4, Math.min(2.0, p.rightStick.sens));
+    }
     for (var j = 0; j < p.buttons.length; j++) {
       var b = p.buttons[j];
       if (!Array.isArray(b.modes)) b.modes = meta.modes.slice();
@@ -897,9 +978,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return getDefaultStore();
       var parsed = JSON.parse(raw);
-      if (!parsed || parsed.version !== VERSION || !parsed.profiles) {
+      if (!parsed || (parsed.version !== VERSION && parsed.version !== 'Multi v4.0') || !parsed.profiles) {
         return getDefaultStore();
       }
+      parsed.version = VERSION;
       if (PROFILE_ORDER.indexOf(parsed.activeProfile) === -1) {
         parsed.activeProfile = 'wwm';
       }
@@ -1080,19 +1162,36 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
 
+  var camAccumX = 0;
+  var camAccumY = 0;
   var camTargetX = 0;
   var camTargetY = 0;
   var camOutX = 0;
   var camOutY = 0;
+  var camHoldX = 0;
+  var camHoldY = 0;
+  var camReleaseHoldUntil = 0;
   var lastCamMoveAt = 0;
+  var lastCamSampleAt = 0;
+  var lastTickAt = performance.now();
 
 
   var lockRunActive = false;
   var activeSurfaceTouches = {};
   var leftStickTouchId = null;
+  var rightStickTouchId = null;
+  var rightStickDragTouchId = null;
+  var rightStickVecX = 0;
+  var rightStickVecY = 0;
   var camTouchId = null;
   var btnCamTouchId = null;
   var STICK_RADIUS = 56;
+  var cachedPlatform = (typeof location !== 'undefined' && (location.hostname || '').toLowerCase().indexOf('geforcenow.com') !== -1) ? 'gfn' : 'xcloud';
+
+
+  function isGfnPlatform() {
+    return cachedPlatform === 'gfn';
+  }
 
 
   function getFixedStickAnchor() {
@@ -1103,23 +1202,117 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
 
-  function applyCamDelta(dx, dy, dt, now) {
-    if (Math.abs(dx) <= 0.25 && Math.abs(dy) <= 0.25) return;
+  function resetSwipeCamState() {
+    camAccumX = 0;
+    camAccumY = 0;
+    camTargetX = 0;
+    camTargetY = 0;
+    camOutX = 0;
+    camOutY = 0;
+    camHoldX = 0;
+    camHoldY = 0;
+    camReleaseHoldUntil = 0;
+    lastCamMoveAt = 0;
+    lastCamSampleAt = 0;
+  }
+
+
+  function queueCamDelta(dx, dy, now) {
+    if (!isFinite(dx) || !isFinite(dy)) return;
+    camAccumX += dx;
+    camAccumY += dy;
+    camReleaseHoldUntil = 0;
+    if (Math.hypot(camAccumX, camAccumY) >= 0.15) {
+      lastCamMoveAt = now;
+    }
+  }
+
+
+  function flushCamDelta(now, fallbackDt) {
+    if (Math.hypot(camAccumX, camAccumY) < 0.15) return false;
+    var sampleDt = lastCamSampleAt > 0
+      ? Math.max(10, Math.min(55, now - lastCamSampleAt))
+      : Math.max(10, Math.min(55, fallbackDt));
+    lastCamSampleAt = now;
+    lastCamMoveAt = now;
+
+
+    var dx = camAccumX;
+    var dy = camAccumY;
+    camAccumX = 0;
+    camAccumY = 0;
+
+
     var p = activeProfile();
     var sens = p.camSens;
     var lift = p.camDeadzoneLift;
-    var vx = (dx / dt) * sens * 0.78;
-    var vy = (dy / dt) * sens * 0.72 * (p.invertY ? -1 : 1);
+    var gfn = isGfnPlatform();
+    var vx = (dx / sampleDt) * sens * (gfn ? 0.85 : 0.78);
+    var vy = (dy / sampleDt) * sens * (gfn ? 0.78 : 0.72) * (p.invertY ? -1 : 1);
 
 
     var mag = Math.hypot(vx, vy);
     if (mag > 0.001) {
-      var shaped = (p.camCurve === 'linear') ? mag : Math.pow(mag, 0.85);
+      var curveExp = gfn ? 0.82 : 0.85;
+      var shaped = (p.camCurve === 'linear') ? mag : Math.pow(mag, curveExp);
       var curved = Math.min(1.0, lift + shaped * (1.0 - lift));
       camTargetX = (vx / mag) * curved;
       camTargetY = (vy / mag) * curved;
-      lastCamMoveAt = now;
+      return true;
     }
+    return false;
+  }
+
+
+  function finishCamInput(now) {
+    if (camTouchId !== null || btnCamTouchId !== null) return;
+    if (rightStickTouchId !== null) {
+      resetSwipeCamState();
+      return;
+    }
+    flushCamDelta(now, 16.67);
+    var tgtMag = Math.hypot(camTargetX, camTargetY);
+    var outMag = Math.hypot(camOutX, camOutY);
+    var hx = tgtMag >= outMag ? camTargetX : camOutX;
+    var hy = tgtMag >= outMag ? camTargetY : camOutY;
+    var hMag = Math.hypot(hx, hy);
+    camAccumX = 0;
+    camAccumY = 0;
+    camTargetX = 0;
+    camTargetY = 0;
+    camOutX = 0;
+    camOutY = 0;
+    lastCamSampleAt = 0;
+    if (hMag > 0.12) {
+      camHoldX = hx;
+      camHoldY = hy;
+      camReleaseHoldUntil = now + (isGfnPlatform() ? 65 : 40);
+      setRightStick(camHoldX, camHoldY);
+    } else {
+      camHoldX = 0;
+      camHoldY = 0;
+      camReleaseHoldUntil = 0;
+      setRightStick(0, 0);
+    }
+  }
+
+
+  function computeRightStickOutput(nx, ny) {
+    var mag = Math.hypot(nx, ny);
+    var innerDz = 0.08;
+    if (mag <= innerDz) return { x: 0, y: 0 };
+    var p = activeProfile();
+    var rs = p.rightStick;
+    var rsSens = (rs && typeof rs.sens === 'number') ? rs.sens : 1.0;
+    var norm = Math.min(1, (mag - innerDz) / (1 - innerDz));
+    var shaped = (p.camCurve === 'linear') ? norm : Math.pow(norm, 1.15);
+    var lift = p.camDeadzoneLift;
+    var liftScaled = lift * Math.min(1, rsSens);
+    var outMag = Math.min(1.0, liftScaled + shaped * (1.0 - lift) * rsSens);
+    return {
+      x: (nx / mag) * outMag,
+      y: (ny / mag) * outMag * (p.invertY ? -1 : 1)
+    };
   }
 
 
@@ -1142,49 +1335,66 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncButton(i);
     }
     leftStickTouchId = null;
+    rightStickTouchId = null;
+    rightStickDragTouchId = null;
+    rightStickVecX = 0;
+    rightStickVecY = 0;
     camTouchId = null;
     btnCamTouchId = null;
     activeSurfaceTouches = {};
     lockRunActive = false;
-    camTargetX = 0;
-    camTargetY = 0;
-    camOutX = 0;
-    camOutY = 0;
+    resetSwipeCamState();
     setLeftStick(0, 0);
     setRightStick(0, 0);
     updateStickUI(false);
+    updateRightStickKnob(0, 0, false);
     updateLockRunPill();
   }
 
 
   function tickLoop() {
     var now = performance.now();
+    var frameDt = Math.max(4, Math.min(60, now - lastTickAt));
+    lastTickAt = now;
+    var dtScale = frameDt / 16.6667;
+    var gfn = isGfnPlatform();
     var camActive = (camTouchId !== null || btnCamTouchId !== null);
 
 
-    if (camActive) {
-      if (now - lastCamMoveAt > 36) {
-        camTargetX *= 0.45;
-        camTargetY *= 0.45;
-        if (Math.abs(camTargetX) < 0.02) camTargetX = 0;
-        if (Math.abs(camTargetY) < 0.02) camTargetY = 0;
+    if (rightStickTouchId !== null) {
+      var rOut = computeRightStickOutput(rightStickVecX, rightStickVecY);
+      setRightStick(rOut.x, rOut.y);
+      resetSwipeCamState();
+    } else if (camActive) {
+      var flushed = flushCamDelta(now, frameDt);
+      if (!flushed && now - lastCamMoveAt > (gfn ? 80 : 55)) {
+        var decay = Math.pow(0.68, dtScale);
+        camTargetX *= decay;
+        camTargetY *= decay;
+        if (Math.hypot(camTargetX, camTargetY) < 0.02) {
+          camTargetX = 0;
+          camTargetY = 0;
+          lastCamSampleAt = 0;
+        }
       }
-      camOutX += (camTargetX - camOutX) * 0.65;
-      camOutY += (camTargetY - camOutY) * 0.65;
-      if (Math.abs(camOutX) < 0.015) camOutX = 0;
-      if (Math.abs(camOutY) < 0.015) camOutY = 0;
+      var alpha = 1 - Math.pow(1 - 0.65, dtScale);
+      camOutX += (camTargetX - camOutX) * alpha;
+      camOutY += (camTargetY - camOutY) * alpha;
+      if (Math.hypot(camOutX, camOutY) < 0.015 && camTargetX === 0 && camTargetY === 0) {
+        camOutX = 0;
+        camOutY = 0;
+      }
       setRightStick(camOutX, camOutY);
-    } else if (camOutX !== 0 || camOutY !== 0) {
-      camOutX = 0;
-      camOutY = 0;
-      camTargetX = 0;
-      camTargetY = 0;
+    } else if (camReleaseHoldUntil > now) {
+      setRightStick(camHoldX, camHoldY);
+    } else if (camOutX !== 0 || camOutY !== 0 || camHoldX !== 0 || camHoldY !== 0 || axes[2] !== 0 || axes[3] !== 0) {
+      resetSwipeCamState();
       setRightStick(0, 0);
     }
 
 
-    if (axes[0] !== 0 || axes[1] !== 0 || axes[2] !== 0 || axes[3] !== 0 || padDirty) {
-      virtualGamepad.timestamp = now;
+    if (axes[0] !== 0 || axes[1] !== 0 || axes[2] !== 0 || axes[3] !== 0 || anyButtonActive() || padDirty) {
+      advancePadTimestamp(now);
       padDirty = false;
     }
 
@@ -1200,6 +1410,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var topBarEl = null;
   var stickRingEl = null;
   var stickKnobEl = null;
+  var rightStickEl = null;
+  var rightStickRingEl = null;
+  var rightStickKnobEl = null;
   var lockDropEl = null;
   var lockBannerEl = null;
   var editBarEl = null;
@@ -1209,6 +1422,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   var editMode = false;
   var selectedBtnId = null;
+  var rightStickEditSelected = false;
   var cfgOpen = false;
   var openPopover = null;
   var btnElements = {};
@@ -1225,13 +1439,21 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   function detectPlatform() {
     var h = (location.hostname || '').toLowerCase();
-    if (h.indexOf('geforcenow.com') !== -1) return 'gfn';
-    if (h.indexOf('xbox.com') !== -1) return 'xcloud';
+    if (h.indexOf('geforcenow.com') !== -1) {
+      cachedPlatform = 'gfn';
+      return 'gfn';
+    }
+    if (h.indexOf('xbox.com') !== -1) {
+      cachedPlatform = 'xcloud';
+      return 'xcloud';
+    }
     try {
       if (window.SwipeXCloudNative && typeof window.SwipeXCloudNative.getPlatform === 'function') {
-        return window.SwipeXCloudNative.getPlatform() === 'gfn' ? 'gfn' : 'xcloud';
+        cachedPlatform = window.SwipeXCloudNative.getPlatform() === 'gfn' ? 'gfn' : 'xcloud';
+        return cachedPlatform;
       }
     } catch (e) {}
+    cachedPlatform = 'xcloud';
     return 'xcloud';
   }
 
@@ -1290,12 +1512,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
   function injectStyles() {
     if (document.getElementById('sxc-multi-v4-style')) return;
     var css = [
-      '#sxc-root{position:fixed;inset:0;z-index:2147483647;pointer-events:none;user-select:none;-webkit-user-select:none;font-family:system-ui,-apple-system,sans-serif;touch-action:none;}',
-      '#sxc-surface{position:fixed;top:44px;left:0;right:0;bottom:0;pointer-events:auto;touch-action:none;z-index:1;}',
+      '#sxc-root{position:fixed;inset:0;z-index:2147483647;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;font-family:system-ui,-apple-system,sans-serif;touch-action:none;}',
+      '#sxc-surface{position:fixed;top:44px;left:0;right:0;bottom:0;pointer-events:auto;touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;z-index:1;}',
       '#sxc-buttons{position:fixed;inset:0;pointer-events:none;z-index:3;}',
       '#sxc-topbar{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:12;display:flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(10,14,22,0.82);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(6px);pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,0.5);white-space:nowrap;}',
       '#sxc-topbar button{background:rgba(255,255,255,0.1);color:#eef2f7;border:1px solid rgba(255,255,255,0.18);border-radius:999px;padding:3px 7px;font-size:10px;font-weight:800;cursor:pointer;touch-action:manipulation;letter-spacing:0.2px;}',
       '#sxc-topbar button.active{background:rgba(212,175,55,0.38);border-color:#f5d77f;color:#fff7d6;}',
+      '#sxc-topbar button.active-cyan{background:rgba(14,165,233,0.38);border-color:#38bdf8;color:#e0f2fe;box-shadow:0 0 8px rgba(56,189,248,0.45);}',
       '#sxc-topbar #sxc-btn-plat{background:rgba(16,185,129,0.28);border-color:#34d399;color:#d1fae5;}',
       '#sxc-topbar #sxc-btn-plat.gfn{background:rgba(118,185,0,0.32);border-color:#a3e635;color:#ecfccb;}',
       '#sxc-topbar #sxc-btn-prof{background:rgba(245,158,11,0.28);border-color:#fbbf24;color:#fef3c7;}',
@@ -1326,6 +1549,17 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-stick-ring{position:fixed;width:116px;height:116px;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(255,255,255,0.06),rgba(10,14,22,0.42));border:2px solid rgba(245,215,127,0.58);pointer-events:none;z-index:2;display:none;}',
       '#sxc-stick-ring.fixed-idle{opacity:0.42;}',
       '#sxc-stick-knob{position:absolute;left:50%;top:50%;width:44px;height:44px;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 35% 30%,rgba(255,245,205,0.92),rgba(212,175,55,0.72));border:2px solid #fff;box-shadow:0 0 12px rgba(212,175,55,0.7);}',
+      '#sxc-rstick-zone{position:fixed;transform:translate(-50%,-50%);display:none;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;z-index:2;border-radius:50%;box-sizing:border-box;}',
+      '#sxc-rstick-ring{position:relative;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,0.08),rgba(10,16,28,0.46));border:2px solid rgba(56,189,248,0.62);box-shadow:0 0 14px rgba(14,165,233,0.22),inset 0 0 12px rgba(56,189,248,0.12);pointer-events:none;box-sizing:border-box;}',
+      '#sxc-rstick-ring::before{content:"";position:absolute;left:50%;top:10px;bottom:10px;width:1px;transform:translateX(-50%);background:rgba(125,211,252,0.22);pointer-events:none;}',
+      '#sxc-rstick-ring::after{content:"";position:absolute;top:50%;left:10px;right:10px;height:1px;transform:translateY(-50%);background:rgba(125,211,252,0.22);pointer-events:none;}',
+      '#sxc-rstick-tag{position:absolute;top:6px;left:50%;transform:translateX(-50%);font-size:8px;font-weight:900;letter-spacing:0.6px;color:rgba(186,230,253,0.85);text-shadow:0 1px 2px rgba(0,0,0,0.9);pointer-events:none;}',
+      '#sxc-rstick-knob{position:absolute;left:50%;top:50%;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 35% 30%,rgba(224,242,254,0.95),rgba(14,165,233,0.78));border:2px solid #e0f2fe;box-shadow:0 0 12px rgba(56,189,248,0.72);pointer-events:none;box-sizing:border-box;}',
+      '#sxc-rstick-zone.active #sxc-rstick-ring{border-color:#7dd3fc;box-shadow:0 0 20px rgba(56,189,248,0.6),inset 0 0 14px rgba(56,189,248,0.24);}',
+      '#sxc-rstick-zone.active #sxc-rstick-knob{box-shadow:0 0 18px rgba(125,211,252,0.95);}',
+      '#sxc-rstick-zone.editing{outline:2px dashed #38bdf8;outline-offset:2px;}',
+      '#sxc-rstick-zone.selected{outline:2px solid #facc15;outline-offset:3px;box-shadow:0 0 16px rgba(250,204,21,0.75);}',
+      '#sxc-rstick-zone.hidden-in-edit{opacity:0.28!important;}',
       '#sxc-lock-drop{position:fixed;transform:translate(-50%,-50%);padding:4px 10px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:0.4px;color:#e2e8f0;background:rgba(15,23,42,0.8);border:1.5px solid rgba(148,163,184,0.6);pointer-events:none;z-index:2;display:none;}',
       '#sxc-lock-drop.hot{background:rgba(212,175,55,0.92);color:#0b0f17;border-color:#fff;transform:translate(-50%,-50%) scale(1.12);box-shadow:0 0 14px rgba(245,215,127,0.9);}',
       '#sxc-lock-banner{position:fixed;left:16px;bottom:16px;z-index:8;padding:6px 12px;border-radius:999px;font-size:11px;font-weight:800;background:rgba(212,175,55,0.92);color:#0b0f17;border:1.5px solid #fff;pointer-events:auto;display:none;box-shadow:0 0 14px rgba(212,175,55,0.7);}',
@@ -1422,15 +1656,160 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
 
+  function updateRightStickKnob(dxPx, dyPx, active) {
+    if (!rightStickEl || !rightStickKnobEl) return;
+    rightStickKnobEl.style.transform = 'translate(calc(-50% + ' + dxPx.toFixed(1) + 'px), calc(-50% + ' + dyPx.toFixed(1) + 'px))';
+    rightStickEl.classList.toggle('active', !!active);
+  }
+
+
+  function syncRightStickVisual() {
+    if (!rightStickEl || !rightStickRingEl || !rightStickKnobEl) return;
+    var p = activeProfile();
+    var rs = p.rightStick || getDefaultRightStick(store.activeProfile);
+    var show = store.overlayVisible && !cfgOpen && !openPopover && (rs.enabled || editMode);
+    rightStickEl.style.display = show ? 'flex' : 'none';
+    if (!show) return;
+    var padSize = rs.size + 18;
+    var knobSize = Math.round(rs.size * 0.38);
+    rightStickEl.style.left = rs.x + '%';
+    rightStickEl.style.top = rs.y + '%';
+    rightStickEl.style.width = padSize + 'px';
+    rightStickEl.style.height = padSize + 'px';
+    rightStickEl.style.opacity = p.opacity;
+    rightStickRingEl.style.width = rs.size + 'px';
+    rightStickRingEl.style.height = rs.size + 'px';
+    rightStickKnobEl.style.width = knobSize + 'px';
+    rightStickKnobEl.style.height = knobSize + 'px';
+    rightStickEl.classList.toggle('editing', editMode);
+    rightStickEl.classList.toggle('selected', editMode && rightStickEditSelected);
+    rightStickEl.classList.toggle('hidden-in-edit', editMode && !rs.enabled);
+    if (rightStickTouchId === null) updateRightStickKnob(0, 0, false);
+  }
+
+
+  function blockEventIfPlaying(e) {
+    if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+
   function updateLockRunPill() {
     if (!lockBannerEl) return;
     lockBannerEl.style.display = lockRunActive ? 'block' : 'none';
   }
 
 
+  function handleRightStickTouchStart(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (openPopover) {
+      openPopover = null;
+      syncPopover();
+    }
+    if (editMode) {
+      rightStickEditSelected = true;
+      selectedBtnId = null;
+      rightStickDragTouchId = e.changedTouches[0].identifier;
+      refreshAllButtonVisuals();
+      syncRightStickVisual();
+      syncEditBar();
+      return;
+    }
+    if (cfgOpen || !store.overlayVisible) return;
+    var rs = activeProfile().rightStick;
+    if (!rs || !rs.enabled) return;
+    if (rightStickTouchId !== null) return;
+    var t = e.changedTouches[0];
+    rightStickTouchId = t.identifier;
+    resetSwipeCamState();
+    applyRightStickTouch(t);
+  }
+
+
+  function applyRightStickTouch(t) {
+    if (!rightStickEl) return;
+    var rs = activeProfile().rightStick;
+    var rect = rightStickEl.getBoundingClientRect();
+    var cx0 = rect.left + rect.width * 0.5;
+    var cy0 = rect.top + rect.height * 0.5;
+    var dx = t.clientX - cx0;
+    var dy = t.clientY - cy0;
+    var maxR = Math.max(22, rs.size * 0.38);
+    var dist = Math.hypot(dx, dy);
+    var clamped = Math.min(dist, maxR);
+    var ang = Math.atan2(dy, dx);
+    var kx = dist > 0 ? Math.cos(ang) * clamped : 0;
+    var ky = dist > 0 ? Math.sin(ang) * clamped : 0;
+    rightStickVecX = kx / maxR;
+    rightStickVecY = ky / maxR;
+    var out = computeRightStickOutput(rightStickVecX, rightStickVecY);
+    setRightStick(out.x, out.y);
+    updateRightStickKnob(kx, ky, true);
+  }
+
+
+  function handleRightStickTouchMove(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (editMode) {
+      if (rightStickDragTouchId === null) return;
+      var rs = activeProfile().rightStick;
+      for (var k = 0; k < e.changedTouches.length; k++) {
+        var dt = e.changedTouches[k];
+        if (dt.identifier === rightStickDragTouchId) {
+          rs.x = Math.max(8, Math.min(92, Number(((dt.clientX / window.innerWidth) * 100).toFixed(1))));
+          rs.y = Math.max(14, Math.min(90, Number(((dt.clientY / window.innerHeight) * 100).toFixed(1))));
+          rightStickEl.style.left = rs.x + '%';
+          rightStickEl.style.top = rs.y + '%';
+        }
+      }
+      return;
+    }
+    if (rightStickTouchId === null) return;
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i];
+      if (t.identifier === rightStickTouchId) {
+        applyRightStickTouch(t);
+        break;
+      }
+    }
+  }
+
+
+  function handleRightStickTouchEnd(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (editMode) {
+      for (var k = 0; k < e.changedTouches.length; k++) {
+        if (e.changedTouches[k].identifier === rightStickDragTouchId) {
+          rightStickDragTouchId = null;
+          saveStore();
+        }
+      }
+      return;
+    }
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === rightStickTouchId) {
+        rightStickTouchId = null;
+        rightStickVecX = 0;
+        rightStickVecY = 0;
+        updateRightStickKnob(0, 0, false);
+        if (camTouchId === null && btnCamTouchId === null) {
+          resetSwipeCamState();
+          setRightStick(0, 0);
+        }
+        break;
+      }
+    }
+  }
+
+
   function handleSurfaceTouchStart(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
+    e.stopPropagation();
     var now = performance.now();
     var w = window.innerWidth;
     var p = activeProfile();
@@ -1494,6 +1873,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
   function handleSurfaceTouchMove(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
+    e.stopPropagation();
     var now = performance.now();
 
 
@@ -1508,20 +1888,23 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var moveDist = Math.hypot(moveDx, moveDy);
 
 
-      if (st.role === 'pending' && moveDist > 8) {
-        if (st.side === 'left' && leftStickTouchId === null) {
+      if (st.role === 'pending') {
+        if (st.side === 'left' && leftStickTouchId === null && moveDist > 8) {
           st.role = 'stick';
           leftStickTouchId = t.identifier;
           if (lockRunActive) {
             lockRunActive = false;
             updateLockRunPill();
           }
-        } else if (st.side === 'right' && camTouchId === null) {
+        } else if ((st.side === 'right' || leftStickTouchId !== null) && camTouchId === null && moveDist > 5) {
           st.role = 'cam';
           camTouchId = t.identifier;
           st.lastX = t.clientX;
           st.lastY = t.clientY;
           st.lastTime = now;
+          if (rightStickTouchId === null) {
+            queueCamDelta(moveDx, moveDy, now);
+          }
         }
       }
 
@@ -1552,11 +1935,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
       } else if (st.role === 'cam') {
         var dx = t.clientX - st.lastX;
         var dy = t.clientY - st.lastY;
-        var dt = Math.max(8, now - st.lastTime);
         st.lastX = t.clientX;
         st.lastY = t.clientY;
         st.lastTime = now;
-        applyCamDelta(dx, dy, dt, now);
+        if (rightStickTouchId === null) {
+          queueCamDelta(dx, dy, now);
+        }
       }
     }
   }
@@ -1565,6 +1949,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
   function handleSurfaceTouchEnd(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
+    e.stopPropagation();
     var now = performance.now();
 
 
@@ -1587,13 +1972,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         }
       } else if (st.role === 'cam') {
         camTouchId = null;
-        if (btnCamTouchId === null) {
-          camTargetX = 0;
-          camTargetY = 0;
-          camOutX = 0;
-          camOutY = 0;
-          setRightStick(0, 0);
-        }
+        finishCamInput(now);
       } else if (st.role === 'pending') {
         var elapsed = now - st.startTime;
         if (st.side === 'left' && lockRunActive) {
@@ -1678,8 +2057,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
           if (editMode) {
             selectedBtnId = b.id;
+            rightStickEditSelected = false;
             dragTouchId = e.changedTouches[0].identifier;
             refreshAllButtonVisuals();
+            syncRightStickVisual();
             syncEditBar();
             return;
           }
@@ -1746,11 +2127,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
               if (ct.identifier === camDragState.id) {
                 var dx = ct.clientX - camDragState.lastX;
                 var dy = ct.clientY - camDragState.lastY;
-                var dt = Math.max(8, now - camDragState.lastTime);
                 camDragState.lastX = ct.clientX;
                 camDragState.lastY = ct.clientY;
                 camDragState.lastTime = now;
-                applyCamDelta(dx, dy, dt, now);
+                if (rightStickTouchId === null) {
+                  queueCamDelta(dx, dy, now);
+                }
               }
             }
           }
@@ -1778,13 +2160,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
               camDragState = null;
               if (btnCamTouchId === tid) {
                 btnCamTouchId = null;
-                if (camTouchId === null) {
-                  camTargetX = 0;
-                  camTargetY = 0;
-                  camOutX = 0;
-                  camOutY = 0;
-                  setRightStick(0, 0);
-                }
+                finishCamInput(performance.now());
               }
             }
           }
@@ -1801,6 +2177,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
         el.addEventListener('touchend', endBtnTouch, { passive: false });
         el.addEventListener('touchcancel', endBtnTouch, { passive: false });
+        ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'contextmenu'].forEach(function (evName) {
+          el.addEventListener(evName, function (ev) {
+            if (editMode) return;
+            ev.stopPropagation();
+          }, { passive: false });
+        });
 
 
         btnLayerEl.appendChild(el);
@@ -1852,8 +2234,22 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var delBtn = editBarEl.querySelector('#sxc-edit-del');
 
 
-    if (!b) {
-      nameSpan.textContent = meta.short + ' · Tap/drag button';
+    if (rightStickEditSelected) {
+      var rs = p.rightStick || getDefaultRightStick(store.activeProfile);
+      nameSpan.textContent = 'R-STICK (' + rs.size + 'px)';
+      selAction.disabled = true;
+      visBtn.disabled = false;
+      visBtn.textContent = rs.enabled ? 'Hide' : 'Show';
+      modeVisBtn.disabled = true;
+      dragBtn.disabled = true;
+      latchBtn.disabled = true;
+      renameBtn.disabled = true;
+      delBtn.disabled = true;
+      dragBtn.classList.remove('on');
+      latchBtn.classList.remove('on');
+      modeVisBtn.classList.remove('on');
+    } else if (!b) {
+      nameSpan.textContent = meta.short + ' · Tap/drag button or R-STICK';
       selAction.disabled = true;
       visBtn.disabled = true;
       modeVisBtn.disabled = true;
@@ -1904,6 +2300,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
     cfgPanelEl.querySelector('#sxc-in-stick').value = p.stickMode;
     cfgPanelEl.querySelector('#sxc-in-inv').checked = p.invertY;
     cfgPanelEl.querySelector('#sxc-in-tap').checked = p.directTap;
+    var rs = p.rightStick || getDefaultRightStick(store.activeProfile);
+    var rsChk = cfgPanelEl.querySelector('#sxc-in-rstick');
+    var rsSens = cfgPanelEl.querySelector('#sxc-in-rsens');
+    var rsVal = cfgPanelEl.querySelector('#sxc-v-rsens');
+    if (rsChk) rsChk.checked = !!rs.enabled;
+    if (rsSens) rsSens.value = rs.sens;
+    if (rsVal) rsVal.textContent = rs.sens.toFixed(2);
   }
 
 
@@ -1943,6 +2346,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
           var nextPid = this.getAttribute('data-prof');
           store.activeProfile = nextPid;
           selectedBtnId = null;
+          rightStickEditSelected = false;
           openPopover = null;
           releaseAllInputs();
           saveStore();
@@ -1994,9 +2398,15 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
 
 
+    var rsBtn = topBarEl.querySelector('#sxc-btn-rstick');
     var toggleBtn = topBarEl.querySelector('#sxc-btn-toggle');
     var editBtn = topBarEl.querySelector('#sxc-btn-edit');
     var cfgBtn = topBarEl.querySelector('#sxc-btn-cfg');
+    var rsOn = !!(p.rightStick && p.rightStick.enabled);
+    if (rsBtn) {
+      rsBtn.textContent = (showPad && rsOn) ? 'RS ON' : 'RS';
+      rsBtn.classList.toggle('active-cyan', showPad && rsOn);
+    }
     if (toggleBtn) {
       toggleBtn.textContent = showPad ? 'HIDE' : 'SHOW';
       toggleBtn.classList.toggle('active', showPad);
@@ -2006,6 +2416,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (cfgPanelEl) cfgPanelEl.style.display = cfgOpen ? 'flex' : 'none';
 
 
+    syncRightStickVisual();
     syncEditBar();
     syncPopover();
     if (leftStickTouchId === null) updateStickUI(false);
@@ -2013,7 +2424,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
 
   function mountUI() {
-    var host = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement || document.body;
+    var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    var invalidHost = fsEl && /^(VIDEO|CANVAS|IMG|IFRAME|OBJECT|EMBED)$/i.test(fsEl.tagName);
+    var host = (fsEl && !invalidHost) ? fsEl : (document.body || document.documentElement);
     if (!host) return;
     injectStyles();
 
@@ -2035,6 +2448,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     surfaceEl.addEventListener('touchmove', handleSurfaceTouchMove, { passive: false });
     surfaceEl.addEventListener('touchend', handleSurfaceTouchEnd, { passive: false });
     surfaceEl.addEventListener('touchcancel', handleSurfaceTouchEnd, { passive: false });
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'contextmenu'].forEach(function (evName) {
+      surfaceEl.addEventListener(evName, blockEventIfPlaying, { passive: false });
+    });
     rootEl.appendChild(surfaceEl);
 
 
@@ -2044,6 +2460,32 @@ cat << 'EOF' > app/src/main/assets/controller.js
     stickKnobEl.id = 'sxc-stick-knob';
     stickRingEl.appendChild(stickKnobEl);
     rootEl.appendChild(stickRingEl);
+
+
+    rightStickEl = document.createElement('div');
+    rightStickEl.id = 'sxc-rstick-zone';
+    rightStickRingEl = document.createElement('div');
+    rightStickRingEl.id = 'sxc-rstick-ring';
+    var rsTag = document.createElement('span');
+    rsTag.id = 'sxc-rstick-tag';
+    rsTag.textContent = 'CAM';
+    rightStickRingEl.appendChild(rsTag);
+    rightStickKnobEl = document.createElement('div');
+    rightStickKnobEl.id = 'sxc-rstick-knob';
+    rightStickRingEl.appendChild(rightStickKnobEl);
+    rightStickEl.appendChild(rightStickRingEl);
+    rightStickEl.addEventListener('touchstart', handleRightStickTouchStart, { passive: false });
+    rightStickEl.addEventListener('touchmove', handleRightStickTouchMove, { passive: false });
+    rightStickEl.addEventListener('touchend', handleRightStickTouchEnd, { passive: false });
+    rightStickEl.addEventListener('touchcancel', handleRightStickTouchEnd, { passive: false });
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'contextmenu'].forEach(function (evName) {
+      rightStickEl.addEventListener(evName, function (ev) {
+        if (editMode) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      }, { passive: false });
+    });
+    rootEl.appendChild(rightStickEl);
 
 
     lockDropEl = document.createElement('div');
@@ -2076,6 +2518,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '<button id="sxc-btn-plat">xCloud</button>' +
       '<button id="sxc-btn-prof">WWM</button>' +
       '<button id="sxc-btn-mode">EXPLORE</button>' +
+      '<button id="sxc-btn-rstick">RS</button>' +
       '<button id="sxc-btn-toggle">HIDE</button>' +
       '<button id="sxc-btn-edit">EDIT</button>' +
       '<button id="sxc-btn-cfg">CFG</button>';
@@ -2122,6 +2565,32 @@ cat << 'EOF' > app/src/main/assets/controller.js
     });
 
 
+    topBarEl.querySelector('#sxc-btn-rstick').addEventListener('click', function (e) {
+      e.stopPropagation();
+      var p = activeProfile();
+      if (!p.rightStick) p.rightStick = getDefaultRightStick(store.activeProfile);
+      openPopover = null;
+      if (!store.overlayVisible) {
+        store.overlayVisible = true;
+        p.rightStick.enabled = true;
+      } else {
+        p.rightStick.enabled = !p.rightStick.enabled;
+      }
+      if (!p.rightStick.enabled && rightStickTouchId !== null) {
+        rightStickTouchId = null;
+        rightStickVecX = 0;
+        rightStickVecY = 0;
+        updateRightStickKnob(0, 0, false);
+        if (camTouchId === null && btnCamTouchId === null && camReleaseHoldUntil <= performance.now()) {
+          setRightStick(0, 0);
+        }
+      }
+      saveStore();
+      syncCfgValues();
+      syncOverlayVisibility();
+    });
+
+
     topBarEl.querySelector('#sxc-btn-toggle').addEventListener('click', function (e) {
       e.stopPropagation();
       store.overlayVisible = !store.overlayVisible;
@@ -2140,6 +2609,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       e.stopPropagation();
       if (!store.overlayVisible) store.overlayVisible = true;
       editMode = !editMode;
+      if (!editMode) rightStickEditSelected = false;
       cfgOpen = false;
       openPopover = null;
       releaseAllInputs();
@@ -2186,6 +2656,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
 
     editBarEl.querySelector('#sxc-sz-minus').addEventListener('click', function () {
+      if (rightStickEditSelected) {
+        var rs = activeProfile().rightStick;
+        rs.size = Math.max(76, rs.size - 8);
+        saveStore();
+        syncRightStickVisual();
+        syncEditBar();
+        return;
+      }
       var b = getSelectedBtn();
       if (!b) return;
       b.size = Math.max(32, getEffectiveSize(b) - 4);
@@ -2197,6 +2675,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
 
     editBarEl.querySelector('#sxc-sz-plus').addEventListener('click', function () {
+      if (rightStickEditSelected) {
+        var rs = activeProfile().rightStick;
+        rs.size = Math.min(168, rs.size + 8);
+        saveStore();
+        syncRightStickVisual();
+        syncEditBar();
+        return;
+      }
       var b = getSelectedBtn();
       if (!b) return;
       b.size = Math.min(104, getEffectiveSize(b) + 4);
@@ -2269,6 +2755,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
 
     editBarEl.querySelector('#sxc-edit-vis').addEventListener('click', function () {
+      if (rightStickEditSelected) {
+        var rs = activeProfile().rightStick;
+        rs.enabled = !rs.enabled;
+        saveStore();
+        syncCfgValues();
+        syncOverlayVisibility();
+        return;
+      }
       var b = getSelectedBtn();
       if (!b) return;
       b.visible = !b.visible;
@@ -2285,8 +2779,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var nb = mkBtn(newId, 'NEW', 'btn:0', 50, 52, 52, 'action', meta.modes);
       p.buttons.push(nb);
       selectedBtnId = newId;
+      rightStickEditSelected = false;
       saveStore();
       renderButtons();
+      syncRightStickVisual();
       syncEditBar();
     });
 
@@ -2311,15 +2807,17 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var pid = store.activeProfile;
       store.profiles[pid] = getDefaultProfile(pid);
       selectedBtnId = null;
+      rightStickEditSelected = false;
       saveStore();
       renderButtons();
       syncCfgValues();
-      syncEditBar();
+      syncOverlayVisibility();
     });
 
 
     editBarEl.querySelector('#sxc-edit-done').addEventListener('click', function () {
       editMode = false;
+      rightStickEditSelected = false;
       saveStore();
       refreshAllButtonVisuals();
       syncOverlayVisibility();
@@ -2335,6 +2833,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '<div class="row"><span>Opacity (<b id="sxc-v-op">88%</b>)</span><input id="sxc-in-op" type="range" min="0.25" max="1.0" step="0.05" value="0.88"></div>' +
       '<div class="row"><span>Camera Curve</span><select id="sxc-in-curve"><option value="smooth">Smooth (Exp)</option><option value="linear">Linear / Snappy</option></select></div>' +
       '<div class="row"><span>Left Stick Mode</span><select id="sxc-in-stick"><option value="floating">Floating Stick</option><option value="fixed">Fixed Bottom-Left</option></select></div>' +
+      '<div class="row"><label><input id="sxc-in-rstick" type="checkbox"> Right Camera Joystick (R-Stick)</label></div>' +
+      '<div class="row"><span>R-Stick Sens (<b id="sxc-v-rsens">1.00</b>)</span><input id="sxc-in-rsens" type="range" min="0.4" max="2.0" step="0.05" value="1.0"></div>' +
       '<div class="row"><label><input id="sxc-in-inv" type="checkbox"> Invert Camera Y</label></div>' +
       '<div class="row"><label><input id="sxc-in-tap" type="checkbox"> Direct Screen-Tap Pass-Through</label></div>' +
       '<div class="btn-row">' +
@@ -2393,6 +2893,33 @@ cat << 'EOF' > app/src/main/assets/controller.js
     });
 
 
+    cfgPanelEl.querySelector('#sxc-in-rstick').addEventListener('change', function (e) {
+      var p = activeProfile();
+      if (!p.rightStick) p.rightStick = getDefaultRightStick(store.activeProfile);
+      p.rightStick.enabled = e.target.checked;
+      if (!p.rightStick.enabled && rightStickTouchId !== null) {
+        rightStickTouchId = null;
+        rightStickVecX = 0;
+        rightStickVecY = 0;
+        updateRightStickKnob(0, 0, false);
+        if (camTouchId === null && btnCamTouchId === null && camReleaseHoldUntil <= performance.now()) {
+          setRightStick(0, 0);
+        }
+      }
+      saveStore();
+      syncOverlayVisibility();
+    });
+
+
+    cfgPanelEl.querySelector('#sxc-in-rsens').addEventListener('input', function (e) {
+      var p = activeProfile();
+      if (!p.rightStick) p.rightStick = getDefaultRightStick(store.activeProfile);
+      p.rightStick.sens = parseFloat(e.target.value);
+      cfgPanelEl.querySelector('#sxc-v-rsens').textContent = p.rightStick.sens.toFixed(2);
+      saveStore();
+    });
+
+
     cfgPanelEl.querySelector('#sxc-in-tap').addEventListener('change', function (e) {
       activeProfile().directTap = e.target.checked;
       saveStore();
@@ -2444,9 +2971,21 @@ cat << 'EOF' > app/src/main/assets/controller.js
   window.__SXC_MULTI_V4_SYNC = ensureMounted;
 
 
+  function handleFullscreenChange() {
+    ensureMounted();
+    var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl && isGfnPlatform() && (performance.now() - lastGamepadConnectedAt > 5000)) {
+      setTimeout(function () {
+        installGamepadHook();
+        fireGamepadConnected();
+      }, 250);
+    }
+  }
+
+
   document.addEventListener('DOMContentLoaded', ensureMounted);
-  document.addEventListener('fullscreenchange', ensureMounted);
-  document.addEventListener('webkitfullscreenchange', ensureMounted);
+  document.addEventListener('fullscreenchange', handleFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
   window.addEventListener('resize', function () {
     if (leftStickTouchId === null) updateStickUI(false);
   });
