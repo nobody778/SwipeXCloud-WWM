@@ -800,7 +800,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 (function () {
   'use strict';
 
-  var VERSION = 'Multi v4.3';
+  var VERSION = 'Multi v4.4';
   var STORAGE_KEY = 'sxc_multi_v4_0';
 
   if (window.__SXC_MULTI_V4_LOADED) {
@@ -1203,7 +1203,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       visible: o.visible !== false,
       modes: modes.slice(),
       dragCam: !!o.dragCam,
-      dragCamMode: o.dragCamMode === 'joystick' ? 'joystick' : 'swipe',
+      dragCamMode: (o.dragCamMode === 'swipe' || o.dragCamMode === 'joy' || o.dragCamMode === 'ff') ? o.dragCamMode : (o.dragCamMode === 'joystick' ? 'ff' : ((o.dragCam || o.shooterDragCam) ? 'ff' : 'swipe')),
       toggleMode: !!o.toggleMode,
       shooterSize: o.shooterSize || 0,
       shooterDragCam: !!o.shooterDragCam
@@ -1223,6 +1223,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       camSens: 1.45,
       camDeadzoneLift: 0.14,
       camSmooth: 0.40,
+      ffSens: 1.25,
       camCurve: 'smooth',
       stickMode: 'floating',
       invertY: false,
@@ -1351,6 +1352,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       camSens: src.camSens,
       camDeadzoneLift: src.camDeadzoneLift,
       camSmooth: (typeof src.camSmooth === 'number') ? src.camSmooth : 0.40,
+      ffSens: (typeof src.ffSens === 'number') ? src.ffSens : 1.25,
       camCurve: src.camCurve,
       stickMode: src.stickMode,
       invertY: !!src.invertY,
@@ -1367,6 +1369,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
       version: VERSION,
       activeProfile: 'wwm',
       overlayVisible: true,
+      topBarHidden: false,
+      miniPillPos: { x: 92, y: 5, px: 90, py: 8 },
       profiles: {
         wwm: getDefaultProfile('wwm'),
         sb: getDefaultProfile('sb'),
@@ -1389,6 +1393,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
     p.camDeadzoneLift = Math.max(0, Math.min(0.35, p.camDeadzoneLift));
     if (typeof p.camSmooth !== 'number' || !isFinite(p.camSmooth)) p.camSmooth = def.camSmooth;
     p.camSmooth = Math.max(0, Math.min(0.85, p.camSmooth));
+    if (typeof p.ffSens !== 'number' || !isFinite(p.ffSens)) p.ffSens = 1.25;
+    p.ffSens = Math.max(0.4, Math.min(3.0, p.ffSens));
     if (p.camCurve !== 'smooth' && p.camCurve !== 'dynamic' && p.camCurve !== 'linear') p.camCurve = 'smooth';
     if (p.stickMode !== 'floating' && p.stickMode !== 'fixed') p.stickMode = 'floating';
     if (typeof p.invertY !== 'boolean') p.invertY = false;
@@ -1427,7 +1433,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (!Array.isArray(b.modes) || b.modes.length === 0) b.modes = modes.slice();
       if (typeof b.visible !== 'boolean') b.visible = true;
       if (typeof b.dragCam !== 'boolean') b.dragCam = false;
-      if (b.dragCamMode !== 'joystick') b.dragCamMode = 'swipe';
+      if (b.dragCamMode === 'joystick') b.dragCamMode = 'ff';
+      else if (b.dragCamMode !== 'ff' && b.dragCamMode !== 'joy' && b.dragCamMode !== 'swipe') b.dragCamMode = 'swipe';
       if (typeof b.toggleMode !== 'boolean') b.toggleMode = false;
       if (typeof b.shooterSize !== 'number') b.shooterSize = 0;
       if (typeof b.shooterDragCam !== 'boolean') b.shooterDragCam = false;
@@ -1472,6 +1479,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var parsed = JSON.parse(raw);
       var okVer = parsed && (
         parsed.version === VERSION ||
+        parsed.version === 'Multi v4.3' ||
         parsed.version === 'Multi v4.2' ||
         parsed.version === 'Multi v4.1' ||
         parsed.version === 'Multi v4.0'
@@ -1479,6 +1487,16 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (!okVer || !parsed.profiles) return getDefaultStore();
       parsed.version = VERSION;
       if (typeof parsed.overlayVisible !== 'boolean') parsed.overlayVisible = true;
+      if (typeof parsed.topBarHidden !== 'boolean') parsed.topBarHidden = false;
+      if (!parsed.miniPillPos || typeof parsed.miniPillPos !== 'object') {
+        parsed.miniPillPos = { x: 92, y: 5, px: 90, py: 8 };
+      } else {
+        var mp = parsed.miniPillPos;
+        mp.x = (typeof mp.x === 'number' && isFinite(mp.x)) ? Math.max(4, Math.min(96, mp.x)) : 92;
+        mp.y = (typeof mp.y === 'number' && isFinite(mp.y)) ? Math.max(2, Math.min(96, mp.y)) : 5;
+        mp.px = (typeof mp.px === 'number' && isFinite(mp.px)) ? Math.max(4, Math.min(96, mp.px)) : 90;
+        mp.py = (typeof mp.py === 'number' && isFinite(mp.py)) ? Math.max(2, Math.min(96, mp.py)) : 8;
+      }
       for (var k = 0; k < PROFILE_ORDER.length; k++) {
         var pid = PROFILE_ORDER[k];
         parsed.profiles[pid] = normalizeProfile(pid, parsed.profiles[pid]);
@@ -1614,7 +1632,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
   function getDragCamMode(b) {
-    return b.dragCamMode === 'joystick' ? 'joystick' : 'swipe';
+    if (b.dragCamMode === 'ff' || b.dragCamMode === 'joystick') return 'ff';
+    if (b.dragCamMode === 'joy') return 'joy';
+    return 'swipe';
   }
 
   function isBtnActiveInMode(b) {
@@ -1813,9 +1833,19 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var btnJoyTouchId = null;
   var btnJoyOriginX = 0;
   var btnJoyOriginY = 0;
-  var btnJoyRadius = 54;
+  var btnJoyRadius = 58;
   var btnJoyVecX = 0;
   var btnJoyVecY = 0;
+  var ffTouchId = null;
+  var ffBtnEl = null;
+  var ffAccumX = 0;
+  var ffAccumY = 0;
+  var ffOutX = 0;
+  var ffOutY = 0;
+  var ffLastMoveAt = 0;
+  var ffLastSampleAt = 0;
+  var ffSmoothDt = 16.67;
+  var miniTabMovedAt = 0;
   var camTouchId = null;
   var btnCamTouchId = null;
   var STICK_RADIUS = 56;
@@ -1845,6 +1875,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
   function getTopBarBottom() {
+    if (store.topBarHidden) {
+      return safeInsets.top;
+    }
     if (topBarEl) {
       var rect = topBarEl.getBoundingClientRect();
       if (rect && rect.bottom > 0) return Math.ceil(rect.bottom);
@@ -2155,7 +2188,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   function finishCamInput(now) {
     if (camTouchId !== null || btnCamTouchId !== null) return;
-    if (rightStickTouchId !== null || btnJoyTouchId !== null) {
+    if (rightStickTouchId !== null || ffTouchId !== null || btnJoyTouchId !== null) {
       resetSwipeCamState();
       return;
     }
@@ -2234,6 +2267,70 @@ cat << 'EOF' > app/src/main/assets/controller.js
     btnJoyRingEl.classList.toggle('tilted', Math.hypot(kx, ky) > r * 0.09);
   }
 
+  function resetFfState() {
+    ffAccumX = 0;
+    ffAccumY = 0;
+    ffOutX = 0;
+    ffOutY = 0;
+    ffLastMoveAt = 0;
+    ffLastSampleAt = 0;
+    ffSmoothDt = 16.67;
+    if (ffBtnEl) {
+      ffBtnEl.style.transform = '';
+      ffBtnEl = null;
+    }
+  }
+
+  function flushFfCam(now, frameDt, gfn, p, dtScale) {
+    var moved = false;
+    if (Math.hypot(ffAccumX, ffAccumY) >= 0.08) {
+      var rawDt = ffLastSampleAt > 0
+        ? Math.max(8, Math.min(34, now - ffLastSampleAt))
+        : Math.max(8, Math.min(34, frameDt));
+      ffSmoothDt = ffSmoothDt * 0.30 + rawDt * 0.70;
+      ffLastSampleAt = now;
+      ffLastMoveAt = now;
+
+      var dx = ffAccumX;
+      var dy = ffAccumY;
+      ffAccumX = 0;
+      ffAccumY = 0;
+
+      var ffSens = (typeof p.ffSens === 'number') ? p.ffSens : 1.25;
+      var vp = getViewport();
+      var shortSide = Math.min(vp.vw || 400, vp.vh || 400);
+      var dpiScale = 400 / Math.max(340, Math.min(540, shortSide));
+      var gfnBoost = gfn ? 1.10 : 1.0;
+      // Horizontal crisp tracking; vertical slightly boosted for Free Fire drag-up headshots
+      var vx = (dx / ffSmoothDt) * ffSens * dpiScale * 0.96 * gfnBoost;
+      var vy = (dy / ffSmoothDt) * ffSens * dpiScale * 1.04 * gfnBoost * (p.invertY ? -1 : 1);
+      var mag = Math.hypot(vx, vy);
+      if (mag > 0.004) {
+        var mode = (p.camCurve === 'linear') ? 'linear' : 'smooth';
+        var curved = applyResponseCurve(mag, mode, p.camDeadzoneLift * 0.85);
+        var tgtX = (vx / mag) * curved;
+        var tgtY = (vy / mag) * curved;
+        var dot = tgtX * ffOutX + tgtY * ffOutY;
+        var alpha = dot < 0 ? 0.95 : 0.86;
+        ffOutX += (tgtX - ffOutX) * alpha;
+        ffOutY += (tgtY - ffOutY) * alpha;
+        moved = true;
+      }
+    }
+    if (!moved && now - ffLastMoveAt > (gfn ? 38 : 26)) {
+      // Instant crisp stop when thumb pauses — zero unwanted spin or overshoot!
+      var ffDecay = Math.pow(0.28, dtScale);
+      ffOutX *= ffDecay;
+      ffOutY *= ffDecay;
+      if (Math.hypot(ffOutX, ffOutY) < 0.02) {
+        ffOutX = 0;
+        ffOutY = 0;
+        ffLastSampleAt = 0;
+      }
+    }
+    setRightStick(ffOutX, ffOutY);
+  }
+
   function releaseAllInputs() {
     for (var id in activeButtonStates) {
       if (Object.prototype.hasOwnProperty.call(activeButtonStates, id)) {
@@ -2258,6 +2355,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
     rightStickDragTouchId = null;
     rightStickVecX = 0;
     rightStickVecY = 0;
+    ffTouchId = null;
+    resetFfState();
     btnJoyTouchId = null;
     btnJoyVecX = 0;
     btnJoyVecY = 0;
@@ -2288,8 +2387,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var rOut = computeRightStickOutput(rightStickVecX, rightStickVecY, 0.06);
       setRightStick(rOut.x, rOut.y);
       resetSwipeCamState();
+    } else if (ffTouchId !== null) {
+      flushFfCam(now, frameDt, gfn, p, dtScale);
+      resetSwipeCamState();
     } else if (btnJoyTouchId !== null) {
-      var bjOut = computeRightStickOutput(btnJoyVecX, btnJoyVecY, 0.08);
+      var bjOut = computeRightStickOutput(btnJoyVecX, btnJoyVecY, 0.07);
       setRightStick(bjOut.x, bjOut.y);
       resetSwipeCamState();
     } else if (camActive) {
@@ -2355,6 +2457,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var surfaceEl = null;
   var btnLayerEl = null;
   var topBarEl = null;
+  var miniTabEl = null;
   var stickRingEl = null;
   var stickKnobEl = null;
   var rightStickEl = null;
@@ -2499,8 +2602,21 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
     STICK_RADIUS = getStickRadius();
     var topB = getTopBarBottom();
+    if (miniTabEl) {
+      var mp = store.miniPillPos || { x: 92, y: 5, px: 90, py: 8 };
+      var mxPct = port ? mp.px : mp.x;
+      var myPct = port ? mp.py : mp.y;
+      var minX = safeInsets.left + 18;
+      var maxX = vp.vw - safeInsets.right - 18;
+      var minY = safeInsets.top + 14;
+      var maxY = vp.vh - safeInsets.bottom - 14;
+      var mpx = Math.max(minX, Math.min(maxX, (mxPct / 100) * vp.vw));
+      var mpy = Math.max(minY, Math.min(maxY, (myPct / 100) * vp.vh));
+      miniTabEl.style.left = Math.round(mpx) + 'px';
+      miniTabEl.style.top = Math.round(mpy) + 'px';
+    }
     if (surfaceEl) {
-      surfaceEl.style.top = (topB + 4) + 'px';
+      surfaceEl.style.top = (store.topBarHidden ? safeInsets.top : (topB + 4)) + 'px';
       surfaceEl.style.left = safeInsets.left + 'px';
       surfaceEl.style.right = safeInsets.right + 'px';
       surfaceEl.style.bottom = safeInsets.bottom + 'px';
@@ -2553,6 +2669,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-topbar #sxc-btn-plat{background:rgba(16,185,129,0.28);border-color:#34d399;color:#d1fae5;}',
       '#sxc-topbar #sxc-btn-plat.gfn{background:rgba(118,185,0,0.32);border-color:#a3e635;color:#ecfccb;}',
       '#sxc-topbar #sxc-btn-prof{background:rgba(245,158,11,0.28);border-color:#fbbf24;color:#fef3c7;}',
+      '#sxc-topbar #sxc-btn-collapse{background:rgba(148,163,184,0.18);border-color:rgba(148,163,184,0.45);color:#cbd5e1;padding:3px 6px;}',
+      '#sxc-mini-tab{position:fixed;transform:translate(-50%,-50%);z-index:15;width:30px;height:22px;border-radius:999px;display:none;align-items:center;justify-content:center;background:rgba(10,14,22,0.7);border:1px solid rgba(56,189,248,0.58);color:#e0f2fe;font-size:10px;font-weight:900;opacity:0.42;pointer-events:auto;touch-action:none;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.45);transition:opacity 0.14s ease,transform 0.1s ease;}',
+      '#sxc-mini-tab.dragging{opacity:0.95;transform:translate(-50%,-50%) scale(1.14);border-color:#7dd3fc;}',
       '#sxc-popover{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:16;display:none;flex-direction:column;gap:5px;padding:9px;border-radius:12px;background:rgba(10,14,22,0.97);border:1.5px solid rgba(56,189,248,0.65);box-shadow:0 8px 24px rgba(0,0,0,0.75);pointer-events:auto;min-width:230px;max-width:92vw;max-height:80vh;overflow-y:auto;box-sizing:border-box;touch-action:pan-y;}',
       '#sxc-popover .pop-title{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;padding:3px 4px 1px;}',
       '#sxc-popover .pop-sep{height:1px;background:rgba(148,163,184,0.22);margin:3px 0;}',
@@ -2570,6 +2689,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '.sxc-btn .sub{font-size:8px;opacity:0.82;font-weight:700;margin-top:1px;pointer-events:none;white-space:nowrap;}',
       '.sxc-btn .badges{position:absolute;top:-5px;right:-4px;display:flex;gap:2px;pointer-events:none;}',
       '.sxc-btn .bdg{font-size:7px;font-weight:900;padding:1px 3px;border-radius:4px;background:#0f172a;border:1px solid #38bdf8;color:#7dd3fc;}',
+      '.sxc-btn .bdg.ff{border-color:#facc15;color:#fef08a;background:#064e3b;}',
       '.sxc-btn .bdg.joy{border-color:#2dd4bf;color:#5eead4;background:#042f2e;}',
       '.sxc-btn .bdg.tgl{border-color:#facc15;color:#fde047;}',
       '.sxc-btn.st-primary{background:radial-gradient(circle at 30% 25%,rgba(234,179,8,0.42),rgba(18,22,30,0.72));border:2px solid rgba(245,215,127,0.88);box-shadow:0 0 14px rgba(212,175,55,0.3),inset 0 0 10px rgba(255,240,180,0.15);}',
@@ -2611,6 +2731,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-editbar select{max-width:190px;}',
       '#sxc-editbar input[type=text]{background:#0f172a;color:#f8fafc;border:1px solid #38bdf8;border-radius:6px;padding:4px 6px;font-size:11px;width:96px;touch-action:auto;user-select:text;-webkit-user-select:text;}',
       '#sxc-editbar button.on{background:rgba(14,165,233,0.35);border-color:#38bdf8;color:#e0f2fe;}',
+      '#sxc-editbar button.on-ff{background:rgba(16,185,129,0.38);border-color:#facc15;color:#fef9c3;}',
       '#sxc-editbar button.on-teal{background:rgba(20,184,166,0.38);border-color:#2dd4bf;color:#ccfbf1;}',
       '#sxc-cfg{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-direction:column;gap:7px;padding:10px 14px;border-radius:14px;background:rgba(10,14,22,0.96);border:1.5px solid rgba(212,175,55,0.75);color:#f8fafc;font-size:12px;pointer-events:auto;min-width:280px;max-width:92vw;max-height:82vh;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,0.7);box-sizing:border-box;touch-action:pan-y;}',
       '#sxc-cfg .row{display:flex;align-items:center;justify-content:space-between;gap:10px;}',
@@ -2865,7 +2986,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null) {
+        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && ffTouchId === null) {
           resetSwipeCamState();
           setRightStick(0, 0);
         }
@@ -2963,7 +3084,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
           st.lastX = t.clientX;
           st.lastY = t.clientY;
           st.lastTime = now;
-          if (rightStickTouchId === null && btnJoyTouchId === null) {
+          if (rightStickTouchId === null && ffTouchId === null && btnJoyTouchId === null) {
             queueCamDelta(moveDx, moveDy, now);
           }
         }
@@ -2996,7 +3117,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         st.lastX = t.clientX;
         st.lastY = t.clientY;
         st.lastTime = now;
-        if (rightStickTouchId === null && btnJoyTouchId === null) {
+        if (rightStickTouchId === null && ffTouchId === null && btnJoyTouchId === null) {
           queueCamDelta(dx, dy, now);
         }
       }
@@ -3053,7 +3174,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var effH = (b.style === 'trigger' || b.style === 'mini') ? Math.round(effSize * 0.68) : effSize;
     var activeInMode = isBtnActiveInMode(b);
     var isDrag = getEffectiveDragCam(b);
-    var isJoy = isDrag && getDragCamMode(b) === 'joystick';
+    var dMode = getDragCamMode(b);
+    var isFf = isDrag && dMode === 'ff';
+    var isJoy = isDrag && dMode === 'joy';
     var topSafe = getTopBarBottom() + 4;
     var botSafe = vh - safeInsets.bottom - 4;
     var leftSafe = safeInsets.left + 4;
@@ -3092,7 +3215,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var badges = '';
     if (isDrag || b.toggleMode) {
       badges = '<span class="badges">' +
-        (isDrag ? (isJoy ? '<span class="bdg joy">JOY</span>' : '<span class="bdg">AIM</span>') : '') +
+        (isDrag ? (isFf ? '<span class="bdg ff">FF</span>' : (isJoy ? '<span class="bdg joy">JOY</span>' : '<span class="bdg">AIM</span>')) : '') +
         (b.toggleMode ? '<span class="bdg tgl">TGL</span>' : '') +
         '</span>';
     }
@@ -3125,6 +3248,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         var dragTouchId = null;
         var camDragState = null;
         var joyDragState = null;
+        var ffDragState = null;
 
         el.addEventListener('touchstart', function (e) {
           e.preventDefault();
@@ -3153,12 +3277,34 @@ cat << 'EOF' > app/src/main/assets/controller.js
           }
 
           if (getEffectiveDragCam(b) && firstTouch) {
-            if (getDragCamMode(b) === 'joystick') {
+            var dMode = getDragCamMode(b);
+            if (dMode === 'ff') {
+              if (ffTouchId === null) {
+                ffTouchId = firstTouch.identifier;
+                ffBtnEl = el;
+                ffAccumX = 0;
+                ffAccumY = 0;
+                ffOutX = 0;
+                ffOutY = 0;
+                ffLastMoveAt = 0;
+                ffLastSampleAt = 0;
+                ffSmoothDt = 16.67;
+                ffDragState = {
+                  id: firstTouch.identifier,
+                  startX: firstTouch.clientX,
+                  startY: firstTouch.clientY,
+                  lastX: firstTouch.clientX,
+                  lastY: firstTouch.clientY,
+                  engaged: false
+                };
+                resetSwipeCamState();
+              }
+            } else if (dMode === 'joy') {
               if (btnJoyTouchId === null) {
                 btnJoyTouchId = firstTouch.identifier;
                 btnJoyOriginX = firstTouch.clientX;
                 btnJoyOriginY = firstTouch.clientY;
-                btnJoyRadius = Math.max(46, Math.min(64, Math.round(getEffectiveSize(b) * getOrientationScale() * 0.95)));
+                btnJoyRadius = Math.max(50, Math.min(72, Math.round(getEffectiveSize(b) * getOrientationScale() * 1.05)));
                 btnJoyVecX = 0;
                 btnJoyVecY = 0;
                 joyDragState = { id: firstTouch.identifier };
@@ -3219,6 +3365,43 @@ cat << 'EOF' > app/src/main/assets/controller.js
             return;
           }
 
+          if (ffDragState) {
+            var ffNow = performance.now();
+            for (var fi = 0; fi < e.changedTouches.length; fi++) {
+              var ft = e.changedTouches[fi];
+              if (ft.identifier === ffDragState.id) {
+                var tdx = ft.clientX - ffDragState.startX;
+                var tdy = ft.clientY - ffDragState.startY;
+                var tdist = Math.hypot(tdx, tdy);
+                var visClamp = Math.min(tdist, 22);
+                var vx = tdist > 0 ? (tdx / tdist) * visClamp : 0;
+                var vy = tdist > 0 ? (tdy / tdist) * visClamp : 0;
+                el.style.transform = 'translate(calc(-50% + ' + vx.toFixed(1) + 'px), calc(-50% + ' + vy.toFixed(1) + 'px)) scale(0.93)';
+
+                if (!ffDragState.engaged) {
+                  if (tdist > 2.5) {
+                    ffDragState.engaged = true;
+                    ffDragState.lastX = ft.clientX;
+                    ffDragState.lastY = ft.clientY;
+                    ffAccumX += tdx;
+                    ffAccumY += tdy;
+                    ffLastMoveAt = ffNow;
+                  }
+                } else {
+                  var fdx = ft.clientX - ffDragState.lastX;
+                  var fdy = ft.clientY - ffDragState.lastY;
+                  ffDragState.lastX = ft.clientX;
+                  ffDragState.lastY = ft.clientY;
+                  if (Math.hypot(fdx, fdy) >= 0.08) {
+                    ffAccumX += fdx;
+                    ffAccumY += fdy;
+                    ffLastMoveAt = ffNow;
+                  }
+                }
+              }
+            }
+          }
+
           if (joyDragState) {
             for (var j = 0; j < e.changedTouches.length; j++) {
               var jt = e.changedTouches[j];
@@ -3251,7 +3434,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
                 camDragState.lastX = ct.clientX;
                 camDragState.lastY = ct.clientY;
                 camDragState.lastTime = now;
-                if (rightStickTouchId === null && btnJoyTouchId === null) {
+                if (rightStickTouchId === null && ffTouchId === null && btnJoyTouchId === null) {
                   queueCamDelta(dx, dy, now);
                 }
               }
@@ -3275,6 +3458,18 @@ cat << 'EOF' > app/src/main/assets/controller.js
           for (var j = 0; j < e.changedTouches.length; j++) {
             var tid = e.changedTouches[j].identifier;
             activeTouchIds.delete(tid);
+            if (ffDragState && ffDragState.id === tid) {
+              ffDragState = null;
+              el.style.transform = '';
+              if (ffTouchId === tid) {
+                ffTouchId = null;
+                resetFfState();
+                if (rightStickTouchId === null && btnJoyTouchId === null && camTouchId === null && btnCamTouchId === null) {
+                  resetSwipeCamState();
+                  setRightStick(0, 0);
+                }
+              }
+            }
             if (joyDragState && joyDragState.id === tid) {
               joyDragState = null;
               if (btnJoyTouchId === tid) {
@@ -3282,7 +3477,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
                 btnJoyVecX = 0;
                 btnJoyVecY = 0;
                 updateBtnJoyUI(false);
-                if (rightStickTouchId === null && camTouchId === null && btnCamTouchId === null) {
+                if (rightStickTouchId === null && ffTouchId === null && camTouchId === null && btnCamTouchId === null) {
                   resetSwipeCamState();
                   setRightStick(0, 0);
                 }
@@ -3407,7 +3602,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var effSz = getEffectiveSize(b);
       var inMode = b.modes.indexOf(p.layoutMode) !== -1;
       var effDrag = getEffectiveDragCam(b);
-      var isJoy = getDragCamMode(b) === 'joystick';
+      var dMode = getDragCamMode(b);
+      var isFf = dMode === 'ff';
+      var isJoy = dMode === 'joy';
       nameSpan.textContent = oTag + b.label + ' (' + effSz + 'px)';
       selAction.disabled = false;
       selAction.value = ACTIONS[b.action] ? b.action : 'btn:0';
@@ -3422,7 +3619,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (dragModeBtn) {
         dragModeBtn.style.display = effDrag ? 'inline-block' : 'none';
         dragModeBtn.disabled = !effDrag;
-        dragModeBtn.textContent = isJoy ? 'Drag: Joy' : 'Drag: Swipe';
+        dragModeBtn.textContent = isFf ? 'Drag: FF' : (isJoy ? 'Drag: Joy' : 'Drag: Swipe');
+        dragModeBtn.classList.toggle('on-ff', isFf);
         dragModeBtn.classList.toggle('on-teal', isJoy);
       }
       latchBtn.disabled = false;
@@ -3469,6 +3667,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (rsChk) rsChk.checked = !!rs.enabled;
     if (rsSens) rsSens.value = rs.sens;
     if (rsVal) rsVal.textContent = rs.sens.toFixed(2);
+    var ffVal = (typeof p.ffSens === 'number') ? p.ffSens : 1.25;
+    var ffEl = cfgPanelEl.querySelector('#sxc-in-ffsens');
+    var ffTxt = cfgPanelEl.querySelector('#sxc-v-ffsens');
+    if (ffEl) ffEl.value = ffVal;
+    if (ffTxt) ffTxt.textContent = ffVal.toFixed(2);
   }
 
   function stopInputLeak(el) {
@@ -3843,7 +4046,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
     if (editBtn) editBtn.classList.toggle('active', editMode);
     if (cfgBtn) cfgBtn.classList.toggle('active', cfgOpen);
-    if (cfgPanelEl) cfgPanelEl.style.display = cfgOpen ? 'flex' : 'none';
+    var hideBar = !!store.topBarHidden;
+    if (topBarEl) topBarEl.style.display = hideBar ? 'none' : 'flex';
+    if (miniTabEl) miniTabEl.style.display = hideBar ? 'flex' : 'none';
+    if (cfgPanelEl) cfgPanelEl.style.display = (!hideBar && cfgOpen) ? 'flex' : 'none';
 
     syncLayoutMetrics();
     refreshAllButtonVisuals();
@@ -3969,8 +4175,83 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '<button id="sxc-btn-rstick">RS</button>' +
       '<button id="sxc-btn-toggle">HIDE</button>' +
       '<button id="sxc-btn-edit">EDIT</button>' +
-      '<button id="sxc-btn-cfg">CFG</button>';
+      '<button id="sxc-btn-cfg">CFG</button>' +
+      '<button id="sxc-btn-collapse" title="Hide top bar">▲</button>';
     rootEl.appendChild(topBarEl);
+
+    miniTabEl = document.createElement('button');
+    miniTabEl.id = 'sxc-mini-tab';
+    miniTabEl.type = 'button';
+    miniTabEl.textContent = '▼';
+    miniTabEl.setAttribute('aria-label', 'Show SwipeXCloud top bar');
+    rootEl.appendChild(miniTabEl);
+
+    (function bindMiniTab() {
+      var dragId = null, sX = 0, sY = 0, moved = false;
+      miniTabEl.addEventListener('touchstart', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var t = e.changedTouches[0];
+        if (!t) return;
+        dragId = t.identifier;
+        sX = t.clientX;
+        sY = t.clientY;
+        moved = false;
+        miniTabEl.classList.add('dragging');
+      }, { passive: false });
+      miniTabEl.addEventListener('touchmove', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dragId === null) return;
+        var vp = getViewport();
+        var port = isPortrait();
+        for (var i = 0; i < e.changedTouches.length; i++) {
+          var t = e.changedTouches[i];
+          if (t.identifier === dragId) {
+            if (!moved && Math.hypot(t.clientX - sX, t.clientY - sY) > 6) moved = true;
+            if (moved) {
+              var nx = Math.max(4, Math.min(96, Number(((t.clientX / vp.vw) * 100).toFixed(1))));
+              var ny = Math.max(2, Math.min(96, Number(((t.clientY / vp.vh) * 100).toFixed(1))));
+              if (!store.miniPillPos) store.miniPillPos = { x: 92, y: 5, px: 90, py: 8 };
+              if (port) { store.miniPillPos.px = nx; store.miniPillPos.py = ny; }
+              else { store.miniPillPos.x = nx; store.miniPillPos.y = ny; }
+              syncLayoutMetrics();
+            }
+          }
+        }
+      }, { passive: false });
+      function endMini(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dragId === null) return;
+        var matched = false;
+        for (var k = 0; k < e.changedTouches.length; k++) {
+          if (e.changedTouches[k].identifier === dragId) { matched = true; break; }
+        }
+        if (!matched) return;
+        var wasMoved = moved;
+        dragId = null;
+        moved = false;
+        miniTabEl.classList.remove('dragging');
+        if (wasMoved) {
+          miniTabMovedAt = Date.now();
+          saveStore();
+        } else {
+          store.topBarHidden = false;
+          saveStore();
+          syncOverlayVisibility();
+        }
+      }
+      miniTabEl.addEventListener('touchend', endMini, { passive: false });
+      miniTabEl.addEventListener('touchcancel', endMini, { passive: false });
+      miniTabEl.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (Date.now() - miniTabMovedAt < 350) return;
+        store.topBarHidden = false;
+        saveStore();
+        syncOverlayVisibility();
+      });
+    })();
 
     popMenuEl = document.createElement('div');
     popMenuEl.id = 'sxc-popover';
@@ -4033,7 +4314,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && camCoastUntil <= performance.now()) {
+        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && ffTouchId === null && camCoastUntil <= performance.now()) {
           setRightStick(0, 0);
         }
       }
@@ -4070,6 +4351,21 @@ cat << 'EOF' > app/src/main/assets/controller.js
       releaseAllInputs();
       refreshAllButtonVisuals();
       syncOverlayVisibility();
+    });
+
+    topBarEl.querySelector('#sxc-btn-collapse').addEventListener('click', function (e) {
+      e.stopPropagation();
+      store.topBarHidden = true;
+      openPopover = null;
+      slotFormMode = null;
+      cfgOpen = false;
+      editMode = false;
+      rightStickEditSelected = false;
+      editRenamingBtn = false;
+      releaseAllInputs();
+      saveStore();
+      syncOverlayVisibility();
+      showToast('Top bar hidden · Tap or drag ▼');
     });
 
     topBarEl.querySelector('#sxc-btn-cfg').addEventListener('click', function (e) {
@@ -4213,6 +4509,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (!b) return;
       var nextState = !getEffectiveDragCam(b);
       b.dragCam = nextState;
+      if (nextState && (!b.dragCamMode || b.dragCamMode === 'swipe')) {
+        b.dragCamMode = 'ff';
+      }
       b.shooterDragCam = false;
       saveStore();
       refreshAllButtonVisuals();
@@ -4222,11 +4521,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
     editBarEl.querySelector('#sxc-edit-dragmode').addEventListener('click', function () {
       var b = getSelectedBtn();
       if (!b || !getEffectiveDragCam(b)) return;
-      b.dragCamMode = (getDragCamMode(b) === 'joystick') ? 'swipe' : 'joystick';
+      var curM = getDragCamMode(b);
+      b.dragCamMode = (curM === 'ff') ? 'swipe' : (curM === 'swipe' ? 'joy' : 'ff');
       saveStore();
       refreshAllButtonVisuals();
       syncEditBar();
-      showToast(b.label + ' DragCam → ' + (b.dragCamMode === 'joystick' ? 'Joystick' : 'Swipe'));
+      var lblM = b.dragCamMode === 'ff' ? 'Free Fire Aim' : (b.dragCamMode === 'joy' ? 'Hold Joystick' : 'Swipe Cam');
+      showToast(b.label + ' DragCam → ' + lblM);
     });
 
     editBarEl.querySelector('#sxc-edit-latch').addEventListener('click', function () {
@@ -4376,6 +4677,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '<div class="row"><span>Left Stick Mode</span><select id="sxc-in-stick"><option value="floating">Floating Stick</option><option value="fixed">Fixed Bottom-Left</option></select></div>' +
       '<div class="row"><label><input id="sxc-in-rstick" type="checkbox"> Right Camera Joystick (R-Stick)</label></div>' +
       '<div class="row"><span>R-Stick Sens (<b id="sxc-v-rsens">1.00</b>)</span><input id="sxc-in-rsens" type="range" min="0.4" max="2.0" step="0.05" value="1.0"></div>' +
+      '<div class="row"><span>FF Aim Sens (<b id="sxc-v-ffsens">1.25</b>)</span><input id="sxc-in-ffsens" type="range" min="0.4" max="3.0" step="0.05" value="1.25"></div>' +
       '<div class="row"><label><input id="sxc-in-inv" type="checkbox"> Invert Camera Y</label></div>' +
       '<div class="row"><label><input id="sxc-in-tap" type="checkbox"> Direct Screen-Tap Pass-Through</label></div>' +
       '<div class="cfg-sec">Custom HUD Slots</div>' +
@@ -4451,12 +4753,19 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && camCoastUntil <= performance.now()) {
+        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && ffTouchId === null && camCoastUntil <= performance.now()) {
           setRightStick(0, 0);
         }
       }
       saveStore();
       syncOverlayVisibility();
+    });
+
+    cfgPanelEl.querySelector('#sxc-in-ffsens').addEventListener('input', function (e) {
+      var p = activeProfile();
+      p.ffSens = parseFloat(e.target.value);
+      cfgPanelEl.querySelector('#sxc-v-ffsens').textContent = p.ffSens.toFixed(2);
+      saveStore();
     });
 
     cfgPanelEl.querySelector('#sxc-in-rsens').addEventListener('input', function (e) {
