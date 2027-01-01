@@ -50,7 +50,8 @@ cat << 'EOF' > app/src/main/AndroidManifest.xml
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="unspecified">
+            android:screenOrientation="unspecified"
+            android:windowSoftInputMode="adjustPan|stateHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -69,6 +70,8 @@ package com.swipexcloud.multi.v4;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -76,11 +79,16 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -89,8 +97,15 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONObject;
 
 
 import java.io.BufferedReader;
@@ -120,12 +135,40 @@ public class MainActivity extends Activity {
     private String controllerScript = "";
     private long lastBackPressTime = 0L;
     private String currentPlatform = "xcloud";
+    private int insetTopDp = 0;
+    private int insetBottomDp = 0;
+    private int insetLeftDp = 0;
+    private int insetRightDp = 0;
 
 
     private class NativeBridge {
         @JavascriptInterface
         public String getPlatform() {
             return currentPlatform;
+        }
+
+
+        @JavascriptInterface
+        public String getSafeInsetsJson() {
+            return "{\"top\":" + insetTopDp + ",\"bottom\":" + insetBottomDp + ",\"left\":" + insetLeftDp + ",\"right\":" + insetRightDp + "}";
+        }
+
+
+        @JavascriptInterface
+        public boolean isPortrait() {
+            return getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+        }
+
+
+        @JavascriptInterface
+        public void openTextDialog(final String tag, final String title, final String initialText, final String hint, final int maxLen) {
+            runOnUiThread(() -> showNativeTextDialog(tag, title, initialText, hint, maxLen));
+        }
+
+
+        @JavascriptInterface
+        public void openCreateSlotDialog(final String currentShort) {
+            runOnUiThread(() -> showNativeCreateSlotDialog(currentShort));
         }
 
 
@@ -181,6 +224,12 @@ public class MainActivity extends Activity {
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(Color.BLACK);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            rootLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                updateSafeInsets(insets);
+                return insets;
+            });
+        }
 
 
         webView = new WebView(this);
@@ -383,6 +432,241 @@ public class MainActivity extends Activity {
         if (view == null || controllerScript == null || controllerScript.isEmpty()) return;
         if (url == null || url.startsWith("about:")) return;
         view.evaluateJavascript(controllerScript, null);
+        pushInsetsToWeb();
+    }
+
+
+    private void updateSafeInsets(WindowInsets insets) {
+        if (insets == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) density = 1f;
+        int topPx = 0, botPx = 0, leftPx = 0, rightPx = 0;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout != null) {
+                topPx = Math.max(topPx, cutout.getSafeInsetTop());
+                botPx = Math.max(botPx, cutout.getSafeInsetBottom());
+                leftPx = Math.max(leftPx, cutout.getSafeInsetLeft());
+                rightPx = Math.max(rightPx, cutout.getSafeInsetRight());
+            }
+        }
+        int newTop = Math.round(topPx / density);
+        int newBot = Math.round(botPx / density);
+        int newLeft = Math.round(leftPx / density);
+        int newRight = Math.round(rightPx / density);
+        boolean changed = (newTop != insetTopDp || newBot != insetBottomDp || newLeft != insetLeftDp || newRight != insetRightDp);
+        insetTopDp = newTop;
+        insetBottomDp = newBot;
+        insetLeftDp = newLeft;
+        insetRightDp = newRight;
+        if (changed) {
+            pushInsetsToWeb();
+        }
+    }
+
+
+    private void pushInsetsToWeb() {
+        if (webView == null) return;
+        final String js = "if (typeof window.__SXC_SET_INSETS === 'function') { window.__SXC_SET_INSETS("
+                + insetTopDp + "," + insetBottomDp + "," + insetLeftDp + "," + insetRightDp + "); }";
+        webView.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+
+    private void showSoftKeyboard(final EditText editText) {
+        if (editText == null) return;
+        editText.postDelayed(() -> {
+            try {
+                editText.requestFocus();
+                editText.setSelection(editText.getText().length());
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT);
+            } catch (Exception ignored) {}
+        }, 120);
+    }
+
+
+    private void hideSoftKeyboard(final View view) {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && view != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        } catch (Exception ignored) {}
+    }
+
+
+    private int dpToPx(int dp) {
+        float d = getResources().getDisplayMetrics().density;
+        return Math.round(dp * (d > 0f ? d : 1f));
+    }
+
+
+    private void showNativeTextDialog(final String tag, final String title, final String initialText, final String hint, final int maxLen) {
+        if (isFinishing() || isDestroyed()) return;
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = dpToPx(18);
+        container.setPadding(pad, dpToPx(10), pad, dpToPx(4));
+
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(Color.parseColor("#94A3B8"));
+        input.setHint(hint != null ? hint : "");
+        input.setText(initialText != null ? initialText : "");
+        if (maxLen > 0) {
+            input.setFilters(new InputFilter[]{ new InputFilter.LengthFilter(maxLen) });
+        }
+        container.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        builder.setTitle(title != null ? title : "Enter Name");
+        builder.setView(container);
+        builder.setNegativeButton("Cancel", (d, w) -> {
+            hideSoftKeyboard(input);
+            hideSystemUI();
+        });
+        builder.setPositiveButton("Save", (d, w) -> {
+            String val = input.getText() != null ? input.getText().toString().trim() : "";
+            hideSoftKeyboard(input);
+            hideSystemUI();
+            deliverTextResult(tag, val);
+        });
+        final AlertDialog dialog = builder.create();
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                String val = input.getText() != null ? input.getText().toString().trim() : "";
+                hideSoftKeyboard(input);
+                dialog.dismiss();
+                hideSystemUI();
+                deliverTextResult(tag, val);
+                return true;
+            }
+            return false;
+        });
+        dialog.setOnDismissListener(d -> hideSystemUI());
+        dialog.show();
+        showSoftKeyboard(input);
+    }
+
+
+    private void showNativeCreateSlotDialog(final String currentShort) {
+        if (isFinishing() || isDestroyed()) return;
+        final String[] templateIds = new String[]{ "__current__", "wwm", "sb", "sandrock", "common", "blank" };
+        String curLabel = (currentShort != null && !currentShort.isEmpty()) ? currentShort : "Current";
+        final String[] templateLabels = new String[]{
+                "Copy Current HUD (" + curLabel + ")",
+                "Where Winds Meet (WWM)",
+                "Skull and Bones (S&B)",
+                "My Time at Sandrock",
+                "Universal Pad (COMMON)",
+                "Minimal Starter (Clean Slate)"
+        };
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = dpToPx(18);
+        container.setPadding(pad, dpToPx(10), pad, dpToPx(4));
+
+        TextView nameLabel = new TextView(this);
+        nameLabel.setText("Slot Name");
+        nameLabel.setTextColor(Color.parseColor("#CBD5E1"));
+        nameLabel.setTextSize(12f);
+        container.addView(nameLabel);
+
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(Color.parseColor("#94A3B8"));
+        input.setHint("e.g. Elden Ring Boss");
+        input.setFilters(new InputFilter[]{ new InputFilter.LengthFilter(24) });
+        container.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        TextView tplLabel = new TextView(this);
+        tplLabel.setText("Starting Layout");
+        tplLabel.setTextColor(Color.parseColor("#CBD5E1"));
+        tplLabel.setTextSize(12f);
+        LinearLayout.LayoutParams tplLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        tplLp.topMargin = dpToPx(12);
+        container.addView(tplLabel, tplLp);
+
+        final Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, templateLabels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        container.addView(spinner, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        builder.setTitle("New Custom HUD Slot");
+        builder.setView(container);
+        builder.setNegativeButton("Cancel", (d, w) -> {
+            hideSoftKeyboard(input);
+            hideSystemUI();
+        });
+        builder.setPositiveButton("Create & Save", (d, w) -> {
+            String val = input.getText() != null ? input.getText().toString().trim() : "";
+            int idx = spinner.getSelectedItemPosition();
+            String tpl = (idx >= 0 && idx < templateIds.length) ? templateIds[idx] : "__current__";
+            hideSoftKeyboard(input);
+            hideSystemUI();
+            deliverCreateSlot(val, tpl);
+        });
+        final AlertDialog dialog = builder.create();
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                String val = input.getText() != null ? input.getText().toString().trim() : "";
+                int idx = spinner.getSelectedItemPosition();
+                String tpl = (idx >= 0 && idx < templateIds.length) ? templateIds[idx] : "__current__";
+                hideSoftKeyboard(input);
+                dialog.dismiss();
+                hideSystemUI();
+                deliverCreateSlot(val, tpl);
+                return true;
+            }
+            return false;
+        });
+        dialog.setOnDismissListener(d -> hideSystemUI());
+        dialog.show();
+        showSoftKeyboard(input);
+    }
+
+
+    private void deliverTextResult(final String tag, final String value) {
+        if (webView == null) return;
+        final String js = "if (typeof window.__SXC_ON_TEXT_RESULT === 'function') { window.__SXC_ON_TEXT_RESULT("
+                + JSONObject.quote(tag != null ? tag : "") + ","
+                + JSONObject.quote(value != null ? value : "") + "); }";
+        webView.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+
+    private void deliverCreateSlot(final String name, final String templateId) {
+        if (webView == null) return;
+        final String js = "if (typeof window.__SXC_ON_SLOT_CREATE === 'function') { window.__SXC_ON_SLOT_CREATE("
+                + JSONObject.quote(name != null ? name : "") + ","
+                + JSONObject.quote(templateId != null ? templateId : "__current__") + "); }";
+        webView.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
     }
 
 
@@ -445,9 +729,13 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         hideSystemUI();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && rootLayout != null) {
+            rootLayout.requestApplyInsets();
+        }
         if (webView != null) {
+            final boolean isPort = newConfig.orientation == Configuration.ORIENTATION_PORTRAIT;
             webView.post(() -> webView.evaluateJavascript(
-                    "if (typeof window.__SXC_ON_RESIZE === 'function') { window.__SXC_ON_RESIZE(); }",
+                    "if (typeof window.__SXC_ON_RESIZE === 'function') { window.__SXC_ON_RESIZE(" + isPort + "); }",
                     null
             ));
         }
@@ -512,7 +800,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 (function () {
   'use strict';
 
-  var VERSION = 'Multi v4.2';
+  var VERSION = 'Multi v4.3';
   var STORAGE_KEY = 'sxc_multi_v4_0';
 
   if (window.__SXC_MULTI_V4_LOADED) {
@@ -735,7 +1023,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     'btn:15':     { name: 'D-Right',               type: 'single',  btn: 15, hint: 'RGT' },
     'btn:16':     { name: 'Xbox Guide',            type: 'single',  btn: 16, hint: 'XBOX' },
 
-    // Legacy v4.0/v4.1 keys preserved for 100% layout compatibility
     'combo:rtx':  { name: 'RT + X',    type: 'stagger', mods: [7], keys: [2], hint: 'RT+X' },
     'combo:rty':  { name: 'RT + Y',    type: 'stagger', mods: [7], keys: [3], hint: 'RT+Y' },
     'combo:rta':  { name: 'RT + A',    type: 'stagger', mods: [7], keys: [0], hint: 'RT+A' },
@@ -778,7 +1065,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     { label: '3-Button · Action & Face Chords', keys: [] }
   ];
 
-  // Generate ALL 120 unordered 2-button combos across the 16 standard buttons (0..15)
   (function buildTwoButtonCombos() {
     for (var i = 0; i < COMBO_ORDER.length; i++) {
       for (var j = i + 1; j < COMBO_ORDER.length; j++) {
@@ -812,34 +1098,23 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   })();
 
-  // Register 68 widely used 3-button combos
   (function buildThreeButtonCombos() {
     var dualModCombos = [
-      // LT + RT + ... (12)
       [6, 7, 0], [6, 7, 1], [6, 7, 2], [6, 7, 3],
       [6, 7, 4], [6, 7, 5], [6, 7, 10], [6, 7, 11],
       [6, 7, 12], [6, 7, 13], [6, 7, 14], [6, 7, 15],
-      // LB + RB + ... (12)
       [4, 5, 0], [4, 5, 1], [4, 5, 2], [4, 5, 3],
       [4, 5, 10], [4, 5, 11], [4, 5, 12], [4, 5, 13],
       [4, 5, 14], [4, 5, 15], [4, 5, 8], [4, 5, 9],
-      // LT + LB + ... (6)
       [6, 4, 0], [6, 4, 1], [6, 4, 2], [6, 4, 3], [6, 4, 10], [6, 4, 11],
-      // RT + RB + ... (6)
       [7, 5, 0], [7, 5, 1], [7, 5, 2], [7, 5, 3], [7, 5, 10], [7, 5, 11],
-      // LT + RB + ... (4)
       [6, 5, 0], [6, 5, 1], [6, 5, 2], [6, 5, 3],
-      // RT + LB + ... (4)
       [7, 4, 0], [7, 4, 1], [7, 4, 2], [7, 4, 3]
     ];
     var actionChords = [
-      // RT + face pairs (6)
       [7, 2, 3], [7, 0, 1], [7, 3, 1], [7, 0, 2], [7, 0, 3], [7, 1, 2],
-      // LT + face pairs (6)
       [6, 2, 3], [6, 0, 1], [6, 3, 1], [6, 0, 2], [6, 0, 3], [6, 1, 2],
-      // RB / LB + face pairs (6)
       [5, 2, 3], [5, 0, 1], [5, 3, 1], [4, 2, 3], [4, 0, 1], [4, 3, 1],
-      // Face / Stick chords (6)
       [0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3], [10, 11, 0], [10, 11, 1]
     ];
 
@@ -928,6 +1203,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       visible: o.visible !== false,
       modes: modes.slice(),
       dragCam: !!o.dragCam,
+      dragCamMode: o.dragCamMode === 'joystick' ? 'joystick' : 'swipe',
       toggleMode: !!o.toggleMode,
       shooterSize: o.shooterSize || 0,
       shooterDragCam: !!o.shooterDragCam
@@ -1127,6 +1403,16 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (typeof p.rightStick.enabled !== 'boolean') p.rightStick.enabled = drs.enabled;
       if (typeof p.rightStick.x !== 'number' || !isFinite(p.rightStick.x)) p.rightStick.x = drs.x;
       if (typeof p.rightStick.y !== 'number' || !isFinite(p.rightStick.y)) p.rightStick.y = drs.y;
+      if (typeof p.rightStick.px === 'number' && isFinite(p.rightStick.px)) {
+        p.rightStick.px = Math.max(8, Math.min(92, p.rightStick.px));
+      } else {
+        delete p.rightStick.px;
+      }
+      if (typeof p.rightStick.py === 'number' && isFinite(p.rightStick.py)) {
+        p.rightStick.py = Math.max(12, Math.min(92, p.rightStick.py));
+      } else {
+        delete p.rightStick.py;
+      }
       if (typeof p.rightStick.size !== 'number' || !isFinite(p.rightStick.size)) p.rightStick.size = drs.size;
       if (typeof p.rightStick.sens !== 'number' || !isFinite(p.rightStick.sens)) p.rightStick.sens = drs.sens;
       p.rightStick.x = Math.max(8, Math.min(92, p.rightStick.x));
@@ -1141,9 +1427,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (!Array.isArray(b.modes) || b.modes.length === 0) b.modes = modes.slice();
       if (typeof b.visible !== 'boolean') b.visible = true;
       if (typeof b.dragCam !== 'boolean') b.dragCam = false;
+      if (b.dragCamMode !== 'joystick') b.dragCamMode = 'swipe';
       if (typeof b.toggleMode !== 'boolean') b.toggleMode = false;
       if (typeof b.shooterSize !== 'number') b.shooterSize = 0;
       if (typeof b.shooterDragCam !== 'boolean') b.shooterDragCam = false;
+      if (typeof b.px === 'number' && isFinite(b.px)) b.px = Math.max(3, Math.min(97, b.px));
+      else delete b.px;
+      if (typeof b.py === 'number' && isFinite(b.py)) b.py = Math.max(6, Math.min(96, b.py));
+      else delete b.py;
     }
     return p;
   }
@@ -1181,6 +1472,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var parsed = JSON.parse(raw);
       var okVer = parsed && (
         parsed.version === VERSION ||
+        parsed.version === 'Multi v4.2' ||
         parsed.version === 'Multi v4.1' ||
         parsed.version === 'Multi v4.0'
       );
@@ -1319,6 +1611,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (b.dragCam) return true;
     if (isShooterBoost() && b.shooterDragCam) return true;
     return false;
+  }
+
+  function getDragCamMode(b) {
+    return b.dragCamMode === 'joystick' ? 'joystick' : 'swipe';
   }
 
   function isBtnActiveInMode(b) {
@@ -1465,8 +1761,31 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
   /* =========================================================
-   * NATURAL CAMERA TOUCH CONTROLS & ORIENTATION HELPERS
+   * SAFE INSETS, ORIENTATION & NATURAL CAMERA TOUCH CONTROLS
    * ========================================================= */
+  var safeInsets = { top: 0, bottom: 0, left: 0, right: 0 };
+  var nativeIsPortrait = null;
+
+  function pullNativeState() {
+    try {
+      if (window.SwipeXCloudNative) {
+        if (typeof window.SwipeXCloudNative.getSafeInsetsJson === 'function') {
+          var parsed = JSON.parse(window.SwipeXCloudNative.getSafeInsetsJson());
+          if (parsed && typeof parsed === 'object') {
+            safeInsets.top = Math.max(0, Math.round(parsed.top || 0));
+            safeInsets.bottom = Math.max(0, Math.round(parsed.bottom || 0));
+            safeInsets.left = Math.max(0, Math.round(parsed.left || 0));
+            safeInsets.right = Math.max(0, Math.round(parsed.right || 0));
+          }
+        }
+        if (typeof window.SwipeXCloudNative.isPortrait === 'function') {
+          nativeIsPortrait = !!window.SwipeXCloudNative.isPortrait();
+        }
+      }
+    } catch (e) {}
+  }
+  pullNativeState();
+
   var camAccumX = 0;
   var camAccumY = 0;
   var camVelX = 0;
@@ -1491,22 +1810,38 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var rightStickDragTouchId = null;
   var rightStickVecX = 0;
   var rightStickVecY = 0;
+  var btnJoyTouchId = null;
+  var btnJoyOriginX = 0;
+  var btnJoyOriginY = 0;
+  var btnJoyRadius = 54;
+  var btnJoyVecX = 0;
+  var btnJoyVecY = 0;
   var camTouchId = null;
   var btnCamTouchId = null;
   var STICK_RADIUS = 56;
   var cachedPlatform = (typeof location !== 'undefined' && (location.hostname || '').toLowerCase().indexOf('geforcenow.com') !== -1) ? 'gfn' : 'xcloud';
+
+  var portraitAutoCache = {};
 
   function isGfnPlatform() {
     return cachedPlatform === 'gfn';
   }
 
   function isPortrait() {
+    if (typeof nativeIsPortrait === 'boolean') return nativeIsPortrait;
     return (window.innerHeight || 0) > (window.innerWidth || 1);
   }
 
-  function getPortraitScale() {
-    var vw = window.innerWidth || 800;
-    return vw < 560 ? Math.max(0.76, vw / 560) : 1.0;
+  function getViewport() {
+    var vw = window.innerWidth || document.documentElement.clientWidth || 800;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 400;
+    return { vw: vw, vh: vh };
+  }
+
+  function getOrientationScale() {
+    var vp = getViewport();
+    if (!isPortrait()) return 1.0;
+    return Math.max(0.76, Math.min(0.95, vp.vw / 460));
   }
 
   function getTopBarBottom() {
@@ -1514,25 +1849,210 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var rect = topBarEl.getBoundingClientRect();
       if (rect && rect.bottom > 0) return Math.ceil(rect.bottom);
     }
-    return isPortrait() ? 60 : 40;
+    return safeInsets.top + (isPortrait() ? 58 : 38);
   }
 
   function getStickRadius() {
-    var vw = window.innerWidth || 800;
-    var vh = window.innerHeight || 400;
-    return isPortrait() ? Math.min(54, Math.max(42, Math.round(Math.min(vw, vh) * 0.125))) : 56;
+    var vp = getViewport();
+    return isPortrait() ? Math.min(54, Math.max(42, Math.round(Math.min(vp.vw, vp.vh) * 0.125))) : 56;
   }
 
   function getFixedStickAnchor() {
-    var vw = window.innerWidth || 800;
-    var vh = window.innerHeight || 400;
+    var vp = getViewport();
     var r = getStickRadius() + 8;
-    var ax = isPortrait() ? Math.round(vw * 0.22) : Math.round(vw * 0.14);
-    var ay = isPortrait() ? Math.round(vh * 0.80) : Math.round(vh * 0.76);
+    var leftEdge = safeInsets.left + r;
+    var rightEdge = vp.vw - safeInsets.right - r;
+    var topEdge = getTopBarBottom() + r;
+    var botEdge = vp.vh - safeInsets.bottom - r;
+    var ax = isPortrait()
+      ? Math.round(safeInsets.left + (vp.vw - safeInsets.left - safeInsets.right) * 0.22)
+      : Math.round(safeInsets.left + (vp.vw - safeInsets.left - safeInsets.right) * 0.14);
+    var ay = isPortrait()
+      ? Math.round(vp.vh * 0.84)
+      : Math.round(vp.vh * 0.76);
     return {
-      x: Math.max(r, Math.min(vw - r, ax)),
-      y: Math.max(getTopBarBottom() + r, Math.min(vh - r, ay))
+      x: Math.max(leftEdge, Math.min(rightEdge, ax)),
+      y: Math.max(topEdge, Math.min(botEdge, ay))
     };
+  }
+
+  /* Smart collision-free portrait layout packer (keeps top game video unobstructed!) */
+  function buildPortraitAutoLayout() {
+    var p = activeProfile();
+    var vp = getViewport();
+    var vw = vp.vw;
+    var vh = vp.vh;
+    var leftSafe = safeInsets.left + 6;
+    var rightSafe = vw - safeInsets.right - 6;
+    var usableW = Math.max(240, rightSafe - leftSafe);
+    var topSafe = getTopBarBottom() + 6;
+    var botSafe = vh - safeInsets.bottom - 6;
+    var scale = getOrientationScale();
+
+    var btns = p.buttons || [];
+    var active = [];
+    for (var i = 0; i < btns.length; i++) {
+      if (isBtnActiveInMode(btns[i]) || editMode) active.push(btns[i]);
+    }
+
+    function sizeOf(b) {
+      var w = Math.max(32, Math.round(getEffectiveSize(b) * scale));
+      var h = (b.style === 'trigger' || b.style === 'mini') ? Math.round(w * 0.68) : w;
+      return { w: w, h: h, r: Math.max(w, h) * 0.5 };
+    }
+
+    function isLeftSide(b) {
+      return (b.x < 40 && b.style !== 'mini');
+    }
+
+    var rowTop = [];      // mini buttons (MAP, MENU, XBOX)
+    var rowMidUtil = [];  // triggers / top util buttons (RT, LT, LB, RB, LOCK, etc.)
+    var leftExtras = [];  // D-pad / left side utilities (above left stick)
+    var skillArc = [];    // mystic / martial combos
+    var actionPad = [];   // primary / gold / accent / action / rs
+
+    for (var k = 0; k < active.length; k++) {
+      var b = active[k];
+      if (b.style === 'mini') {
+        rowTop.push(b);
+      } else if (b.style === 'mystic' || b.style === 'martial') {
+        skillArc.push(b);
+      } else if (b.style === 'trigger' || (b.style === 'util' && !isLeftSide(b))) {
+        rowMidUtil.push(b);
+      } else if (isLeftSide(b) && (b.style === 'util' || b.style === 'trigger')) {
+        leftExtras.push(b);
+      } else {
+        actionPad.push(b);
+      }
+    }
+
+    var placed = {};
+    var placedList = [];
+
+    function placeRow(list, yCenter, xMin, xMax, perRowMax, yStep) {
+      if (list.length === 0) return yCenter;
+      var curY = yCenter;
+      var idx = 0;
+      while (idx < list.length) {
+        var row = list.slice(idx, idx + perRowMax);
+        idx += perRowMax;
+        var span = Math.max(40, xMax - xMin);
+        for (var r = 0; r < row.length; r++) {
+          var item = row[r];
+          var sz = sizeOf(item);
+          var cx = row.length === 1
+            ? (xMin + xMax) * 0.5
+            : xMin + (span * r) / (row.length - 1);
+          cx = Math.max(leftSafe + sz.w * 0.5, Math.min(rightSafe - sz.w * 0.5, cx));
+          var cy = Math.max(topSafe + sz.h * 0.5, Math.min(botSafe - sz.h * 0.5, curY));
+          var rec = { id: item.id, x: cx, y: cy, w: sz.w, h: sz.h };
+          placed[item.id] = rec;
+          placedList.push(rec);
+        }
+        curY += yStep;
+      }
+      return curY;
+    }
+
+    // Reserve upper area for 16:9 game stream; start controls cleanly below it
+    var utilStartY = Math.max(topSafe + 24, Math.min(Math.round(vh * 0.46), topSafe + Math.round(vw * 0.5625) + 26));
+    var yCursor = utilStartY;
+
+    // 1. Mini/system buttons evenly across top of control deck
+    rowTop.sort(function (a, b) { return a.x - b.x; });
+    yCursor = placeRow(rowTop, yCursor, leftSafe + 26, rightSafe - 26, 5, 36);
+
+    // 2. Triggers & right-side util buttons in neat rows beneath minis
+    rowMidUtil.sort(function (a, b) { return a.x - b.x; });
+    var maxPerUtilRow = usableW >= 390 ? 5 : 4;
+    if (rowMidUtil.length > 0) {
+      yCursor = placeRow(rowMidUtil, yCursor + 6, leftSafe + 26, rightSafe - 26, maxPerUtilRow, 42);
+    }
+
+    // 3. Left extras (D-Pad / horse / heal / etc.) tucked upper-left, leaving bottom-left open for left stick
+    leftExtras.sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); });
+    if (leftExtras.length > 0) {
+      var lxMax = leftSafe + Math.round(usableW * 0.40);
+      placeRow(leftExtras, Math.max(yCursor + 8, Math.round(vh * 0.59)), leftSafe + 22, lxMax, 3, 44);
+    }
+
+    // 4. Skill / combo buttons right-upper rows (above main action pad)
+    skillArc.sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); });
+    var rightMinX = leftSafe + Math.round(usableW * 0.46);
+    var rightMaxX = rightSafe - 28;
+    var skillStartY = Math.max(yCursor + 8, Math.round(vh * 0.59));
+    if (skillArc.length > 0) {
+      placeRow(skillArc, skillStartY, rightMinX, rightMaxX, 3, 48);
+    }
+
+    // 5. Primary / action buttons in a roomy bottom-right thumb grid (largest bottom-right!)
+    actionPad.sort(function (a, b) {
+      var sa = getEffectiveSize(a), sb = getEffectiveSize(b);
+      if (sa !== sb) return sb - sa;
+      return a.x - b.x;
+    });
+    if (actionPad.length > 0) {
+      var cols = actionPad.length <= 4 ? 2 : 3;
+      var rowsNeeded = Math.ceil(actionPad.length / cols);
+      var padRowStep = rowsNeeded >= 3 ? 52 : 58;
+      var bottomRowY = botSafe - 38;
+      var startY = Math.max(
+        skillArc.length > 0 ? skillStartY + Math.ceil(skillArc.length / 3) * 48 + 8 : Math.round(vh * 0.67),
+        bottomRowY - (rowsNeeded - 1) * padRowStep
+      );
+      if (startY + (rowsNeeded - 1) * padRowStep > botSafe - 28) {
+        startY = Math.max(topSafe + 32, botSafe - 28 - (rowsNeeded - 1) * padRowStep);
+      }
+      // Put primary button at bottom-right slot naturally
+      var ordered = [];
+      var bottomList = actionPad.slice();
+      for (var ri = rowsNeeded - 1; ri >= 0; ri--) {
+        var take = bottomList.splice(0, cols);
+        take.reverse();
+        ordered.push({ y: startY + ri * padRowStep, items: take });
+      }
+      for (var oi = 0; oi < ordered.length; oi++) {
+        var rInfo = ordered[oi];
+        placeRow(rInfo.items, rInfo.y, rightMinX, rightMaxX, cols, padRowStep);
+      }
+    }
+
+    // 6. Deterministic collision relaxation so no buttons overlap
+    for (var pass = 0; pass < 6; pass++) {
+      var moved = false;
+      for (var p1 = 0; p1 < placedList.length; p1++) {
+        for (var p2 = p1 + 1; p2 < placedList.length; p2++) {
+          var a = placedList[p1];
+          var c = placedList[p2];
+          var dx = c.x - a.x;
+          var dy = c.y - a.y;
+          var minX = (a.w + c.w) * 0.5 + 4;
+          var minY = (a.h + c.h) * 0.5 + 4;
+          if (Math.abs(dx) < minX && Math.abs(dy) < minY) {
+            var ovX = minX - Math.abs(dx);
+            var ovY = minY - Math.abs(dy);
+            if (ovX < ovY) {
+              var sX = dx >= 0 ? 1 : -1;
+              a.x -= sX * ovX * 0.5;
+              c.x += sX * ovX * 0.5;
+            } else {
+              var sY = dy >= 0 ? 1 : -1;
+              a.y -= sY * ovY * 0.5;
+              c.y += sY * ovY * 0.5;
+            }
+            a.x = Math.max(leftSafe + a.w * 0.5, Math.min(rightSafe - a.w * 0.5, a.x));
+            a.y = Math.max(topSafe + a.h * 0.5, Math.min(botSafe - a.h * 0.5, a.y));
+            c.x = Math.max(leftSafe + c.w * 0.5, Math.min(rightSafe - c.w * 0.5, c.x));
+            c.y = Math.max(topSafe + c.h * 0.5, Math.min(botSafe - c.h * 0.5, c.y));
+            moved = true;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+
+    portraitAutoCache = placed;
+    return placed;
   }
 
   function applyResponseCurve(mag, mode, lift) {
@@ -1606,14 +2126,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var lift = p.camDeadzoneLift;
     var sm = (typeof p.camSmooth === 'number') ? p.camSmooth : 0.40;
     var gfn = isGfnPlatform();
-    var shortSide = Math.min(window.innerWidth || 400, window.innerHeight || 400);
+    var vp = getViewport();
+    var shortSide = Math.min(vp.vw || 400, vp.vh || 400);
     var dpiScale = 400 / Math.max(340, Math.min(540, shortSide));
     var gfnBoost = gfn ? 1.08 : 1.0;
 
     var instVx = (dx / sampleDt) * sens * dpiScale * 0.90 * gfnBoost;
     var instVy = (dy / sampleDt) * sens * dpiScale * 0.76 * gfnBoost * (p.invertY ? -1 : 1);
 
-    // Direction-aware velocity smoothing: crisp on reversal, jitter-free on pan
     var prevV = Math.hypot(camVelX, camVelY);
     var instV = Math.hypot(instVx, instVy);
     var vDot = (prevV > 0.01 && instV > 0.01) ? (camVelX * instVx + camVelY * instVy) / (prevV * instV) : 1;
@@ -1635,7 +2155,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   function finishCamInput(now) {
     if (camTouchId !== null || btnCamTouchId !== null) return;
-    if (rightStickTouchId !== null) {
+    if (rightStickTouchId !== null || btnJoyTouchId !== null) {
       resetSwipeCamState();
       return;
     }
@@ -1661,14 +2181,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
     smoothSampleDt = 16.67;
 
     if (hMag >= 0.26 && sm > 0.05) {
-      // Natural damped flick coast (decays smoothly in tickLoop)
       camCoastX = hx;
       camCoastY = hy;
       camCoastMaxMs = Math.round((gfn ? 120 : 90) * (0.45 + sm));
       camCoastUntil = now + camCoastMaxMs;
       setRightStick(camCoastX, camCoastY);
     } else if (hMag >= 0.08) {
-      // Short crisp micro-release so quick small swipes register before stopping
       camCoastX = hx;
       camCoastY = hy;
       camCoastMaxMs = gfn ? 36 : 22;
@@ -1682,9 +2200,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-  function computeRightStickOutput(nx, ny) {
+  function computeRightStickOutput(nx, ny, innerDeadzone) {
     var mag = Math.hypot(nx, ny);
-    var innerDz = 0.06;
+    var innerDz = typeof innerDeadzone === 'number' ? innerDeadzone : 0.06;
     if (mag <= innerDz) return { x: 0, y: 0 };
     var p = activeProfile();
     var rs = p.rightStick;
@@ -1695,6 +2213,25 @@ cat << 'EOF' > app/src/main/assets/controller.js
       x: (nx / mag) * outMag,
       y: (ny / mag) * outMag * (p.invertY ? -1 : 1)
     };
+  }
+
+  function updateBtnJoyUI(active, ox, oy, kx, ky, r) {
+    if (!btnJoyRingEl || !btnJoyKnobEl) return;
+    if (!active) {
+      btnJoyRingEl.style.display = 'none';
+      return;
+    }
+    var sz = Math.round(r * 2);
+    var knobSz = Math.max(22, Math.round(sz * 0.34));
+    btnJoyRingEl.style.display = 'block';
+    btnJoyRingEl.style.left = ox + 'px';
+    btnJoyRingEl.style.top = oy + 'px';
+    btnJoyRingEl.style.width = sz + 'px';
+    btnJoyRingEl.style.height = sz + 'px';
+    btnJoyKnobEl.style.width = knobSz + 'px';
+    btnJoyKnobEl.style.height = knobSz + 'px';
+    btnJoyKnobEl.style.transform = 'translate(calc(-50% + ' + kx.toFixed(1) + 'px), calc(-50% + ' + ky.toFixed(1) + 'px))';
+    btnJoyRingEl.classList.toggle('tilted', Math.hypot(kx, ky) > r * 0.09);
   }
 
   function releaseAllInputs() {
@@ -1721,6 +2258,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     rightStickDragTouchId = null;
     rightStickVecX = 0;
     rightStickVecY = 0;
+    btnJoyTouchId = null;
+    btnJoyVecX = 0;
+    btnJoyVecY = 0;
     camTouchId = null;
     btnCamTouchId = null;
     activeSurfaceTouches = {};
@@ -1730,6 +2270,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     setRightStick(0, 0);
     updateStickUI(false);
     updateRightStickKnob(0, 0, false);
+    updateBtnJoyUI(false);
     updateLockRunPill();
   }
 
@@ -1744,8 +2285,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var sm = (typeof p.camSmooth === 'number') ? p.camSmooth : 0.40;
 
     if (rightStickTouchId !== null) {
-      var rOut = computeRightStickOutput(rightStickVecX, rightStickVecY);
+      var rOut = computeRightStickOutput(rightStickVecX, rightStickVecY, 0.06);
       setRightStick(rOut.x, rOut.y);
+      resetSwipeCamState();
+    } else if (btnJoyTouchId !== null) {
+      var bjOut = computeRightStickOutput(btnJoyVecX, btnJoyVecY, 0.08);
+      setRightStick(bjOut.x, bjOut.y);
       resetSwipeCamState();
     } else if (camActive) {
       var flushed = flushCamDelta(now, frameDt);
@@ -1815,6 +2360,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var rightStickEl = null;
   var rightStickRingEl = null;
   var rightStickKnobEl = null;
+  var btnJoyRingEl = null;
+  var btnJoyKnobEl = null;
   var lockDropEl = null;
   var lockBannerEl = null;
   var editBarEl = null;
@@ -1832,7 +2379,16 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var slotFormMode = null; // null | 'create' | 'rename'
   var slotDeleteConfirmId = null;
   var slotDeleteConfirmTimer = null;
+  var lastLoginHidden = null;
   var btnElements = {};
+
+  function hasNativeSlotDialog() {
+    return !!(window.SwipeXCloudNative && typeof window.SwipeXCloudNative.openCreateSlotDialog === 'function');
+  }
+
+  function hasNativeTextDialog() {
+    return !!(window.SwipeXCloudNative && typeof window.SwipeXCloudNative.openTextDialog === 'function');
+  }
 
   function showToast(msg) {
     if (!toastEl) return;
@@ -1923,21 +2479,53 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
   function syncLayoutMetrics() {
+    var port = isPortrait();
+    if (rootEl) {
+      rootEl.classList.toggle('sxc-portrait', port);
+      rootEl.classList.toggle('sxc-landscape', !port);
+    }
+    var vp = getViewport();
+    var topStart = safeInsets.top + 4;
+    if (topBarEl) {
+      topBarEl.style.top = topStart + 'px';
+      topBarEl.style.left = Math.round(safeInsets.left + (vp.vw - safeInsets.left - safeInsets.right) * 0.5) + 'px';
+      if (port) {
+        topBarEl.style.maxWidth = Math.max(220, vp.vw - safeInsets.left - safeInsets.right - 10) + 'px';
+        topBarEl.style.width = Math.max(220, vp.vw - safeInsets.left - safeInsets.right - 10) + 'px';
+      } else {
+        topBarEl.style.maxWidth = Math.max(260, vp.vw - safeInsets.left - safeInsets.right - 12) + 'px';
+        topBarEl.style.width = 'auto';
+      }
+    }
     STICK_RADIUS = getStickRadius();
     var topB = getTopBarBottom();
-    var vh = window.innerHeight || 400;
-    if (surfaceEl) surfaceEl.style.top = (topB + 4) + 'px';
+    if (surfaceEl) {
+      surfaceEl.style.top = (topB + 4) + 'px';
+      surfaceEl.style.left = safeInsets.left + 'px';
+      surfaceEl.style.right = safeInsets.right + 'px';
+      surfaceEl.style.bottom = safeInsets.bottom + 'px';
+    }
     if (editBarEl) {
       editBarEl.style.top = (topB + 4) + 'px';
-      editBarEl.style.maxHeight = Math.max(120, Math.round(vh * 0.44)) + 'px';
+      editBarEl.style.maxWidth = Math.max(220, vp.vw - safeInsets.left - safeInsets.right - 10) + 'px';
+      editBarEl.style.maxHeight = Math.max(120, Math.round((vp.vh - topB - safeInsets.bottom) * 0.42)) + 'px';
     }
     if (cfgPanelEl) {
       cfgPanelEl.style.top = (topB + 4) + 'px';
-      cfgPanelEl.style.maxHeight = Math.max(150, vh - topB - 14) + 'px';
+      cfgPanelEl.style.maxWidth = Math.max(240, vp.vw - safeInsets.left - safeInsets.right - 16) + 'px';
+      cfgPanelEl.style.maxHeight = Math.max(150, vp.vh - topB - safeInsets.bottom - 14) + 'px';
     }
     if (popMenuEl) {
       popMenuEl.style.top = (topB + 4) + 'px';
-      popMenuEl.style.maxHeight = Math.max(150, vh - topB - 14) + 'px';
+      popMenuEl.style.maxWidth = Math.max(220, vp.vw - safeInsets.left - safeInsets.right - 18) + 'px';
+      popMenuEl.style.maxHeight = Math.max(150, vp.vh - topB - safeInsets.bottom - 14) + 'px';
+    }
+    if (lockBannerEl) {
+      lockBannerEl.style.left = (safeInsets.left + 14) + 'px';
+      lockBannerEl.style.bottom = (safeInsets.bottom + 14) + 'px';
+    }
+    if (toastEl) {
+      toastEl.style.bottom = (safeInsets.bottom + 16) + 'px';
     }
     if (stickRingEl && stickKnobEl) {
       var ringSz = Math.round(STICK_RADIUS * 2.07);
@@ -1947,6 +2535,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
       stickKnobEl.style.width = knobSz + 'px';
       stickKnobEl.style.height = knobSz + 'px';
     }
+    if (port) {
+      buildPortraitAutoLayout();
+    }
   }
 
   function injectStyles() {
@@ -1955,17 +2546,17 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-root{position:fixed;inset:0;z-index:2147483647;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;font-family:system-ui,-apple-system,sans-serif;touch-action:none;}',
       '#sxc-surface{position:fixed;top:44px;left:0;right:0;bottom:0;pointer-events:auto;touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;z-index:1;}',
       '#sxc-buttons{position:fixed;inset:0;pointer-events:none;z-index:3;}',
-      '#sxc-topbar{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:12;display:flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(10,14,22,0.84);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(6px);pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,0.5);white-space:nowrap;max-width:calc(100vw - 8px);box-sizing:border-box;}',
-      '#sxc-topbar button{background:rgba(255,255,255,0.1);color:#eef2f7;border:1px solid rgba(255,255,255,0.18);border-radius:999px;padding:3px 7px;font-size:10px;font-weight:800;cursor:pointer;touch-action:manipulation;letter-spacing:0.2px;}',
+      '#sxc-topbar{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:12;display:flex;align-items:center;justify-content:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(10,14,22,0.86);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(6px);pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,0.5);white-space:nowrap;max-width:calc(100vw - 8px);box-sizing:border-box;}',
+      '#sxc-topbar button{background:rgba(255,255,255,0.1);color:#eef2f7;border:1px solid rgba(255,255,255,0.18);border-radius:999px;padding:3px 7px;font-size:10px;font-weight:800;cursor:pointer;touch-action:manipulation;letter-spacing:0.2px;flex-shrink:0;}',
       '#sxc-topbar button.active{background:rgba(212,175,55,0.38);border-color:#f5d77f;color:#fff7d6;}',
       '#sxc-topbar button.active-cyan{background:rgba(14,165,233,0.38);border-color:#38bdf8;color:#e0f2fe;box-shadow:0 0 8px rgba(56,189,248,0.45);}',
       '#sxc-topbar #sxc-btn-plat{background:rgba(16,185,129,0.28);border-color:#34d399;color:#d1fae5;}',
       '#sxc-topbar #sxc-btn-plat.gfn{background:rgba(118,185,0,0.32);border-color:#a3e635;color:#ecfccb;}',
       '#sxc-topbar #sxc-btn-prof{background:rgba(245,158,11,0.28);border-color:#fbbf24;color:#fef3c7;}',
-      '#sxc-popover{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:16;display:none;flex-direction:column;gap:5px;padding:9px;border-radius:12px;background:rgba(10,14,22,0.97);border:1.5px solid rgba(56,189,248,0.65);box-shadow:0 8px 24px rgba(0,0,0,0.75);pointer-events:auto;min-width:230px;max-width:92vw;max-height:80vh;overflow-y:auto;box-sizing:border-box;}',
+      '#sxc-popover{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:16;display:none;flex-direction:column;gap:5px;padding:9px;border-radius:12px;background:rgba(10,14,22,0.97);border:1.5px solid rgba(56,189,248,0.65);box-shadow:0 8px 24px rgba(0,0,0,0.75);pointer-events:auto;min-width:230px;max-width:92vw;max-height:80vh;overflow-y:auto;box-sizing:border-box;touch-action:pan-y;}',
       '#sxc-popover .pop-title{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;padding:3px 4px 1px;}',
       '#sxc-popover .pop-sep{height:1px;background:rgba(148,163,184,0.22);margin:3px 0;}',
-      '#sxc-popover button{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(30,41,59,0.88);color:#f8fafc;border:1px solid rgba(71,85,105,0.8);border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:pointer;text-align:left;}',
+      '#sxc-popover button{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(30,41,59,0.88);color:#f8fafc;border:1px solid rgba(71,85,105,0.8);border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:pointer;text-align:left;touch-action:manipulation;}',
       '#sxc-popover button.cur{background:rgba(14,165,233,0.3);border-color:#38bdf8;color:#fff;}',
       '#sxc-popover button.custom-tag{border-color:rgba(245,158,11,0.55);}',
       '#sxc-popover button.custom-tag.cur{background:rgba(245,158,11,0.28);border-color:#fbbf24;color:#fffbeb;}',
@@ -1979,6 +2570,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '.sxc-btn .sub{font-size:8px;opacity:0.82;font-weight:700;margin-top:1px;pointer-events:none;white-space:nowrap;}',
       '.sxc-btn .badges{position:absolute;top:-5px;right:-4px;display:flex;gap:2px;pointer-events:none;}',
       '.sxc-btn .bdg{font-size:7px;font-weight:900;padding:1px 3px;border-radius:4px;background:#0f172a;border:1px solid #38bdf8;color:#7dd3fc;}',
+      '.sxc-btn .bdg.joy{border-color:#2dd4bf;color:#5eead4;background:#042f2e;}',
       '.sxc-btn .bdg.tgl{border-color:#facc15;color:#fde047;}',
       '.sxc-btn.st-primary{background:radial-gradient(circle at 30% 25%,rgba(234,179,8,0.42),rgba(18,22,30,0.72));border:2px solid rgba(245,215,127,0.88);box-shadow:0 0 14px rgba(212,175,55,0.3),inset 0 0 10px rgba(255,240,180,0.15);}',
       '.sxc-btn.st-gold{background:radial-gradient(circle at 30% 25%,rgba(251,191,36,0.34),rgba(20,24,34,0.7));border:2px solid rgba(251,191,36,0.8);}',
@@ -1997,6 +2589,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-stick-ring{position:fixed;width:116px;height:116px;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(255,255,255,0.06),rgba(10,14,22,0.42));border:2px solid rgba(245,215,127,0.58);pointer-events:none;z-index:2;display:none;}',
       '#sxc-stick-ring.fixed-idle{opacity:0.42;}',
       '#sxc-stick-knob{position:absolute;left:50%;top:50%;width:44px;height:44px;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 35% 30%,rgba(255,245,205,0.92),rgba(212,175,55,0.72));border:2px solid #fff;box-shadow:0 0 12px rgba(212,175,55,0.7);}',
+      '#sxc-btnjoy-ring{position:fixed;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(45,212,191,0.06),rgba(6,24,28,0.44));border:2px dashed rgba(45,212,191,0.78);pointer-events:none;z-index:6;display:none;box-shadow:0 0 12px rgba(45,212,191,0.3);box-sizing:border-box;}',
+      '#sxc-btnjoy-ring.tilted{border-style:solid;border-color:#5eead4;box-shadow:0 0 18px rgba(45,212,191,0.65);}',
+      '#sxc-btnjoy-knob{position:absolute;left:50%;top:50%;border-radius:50%;transform:translate(-50%,-50%);background:radial-gradient(circle at 35% 30%,rgba(204,251,241,0.96),rgba(20,184,166,0.82));border:2px solid #ccfbf1;box-shadow:0 0 10px rgba(45,212,191,0.8);pointer-events:none;box-sizing:border-box;}',
       '#sxc-rstick-zone{position:fixed;transform:translate(-50%,-50%);display:none;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;z-index:2;border-radius:50%;box-sizing:border-box;}',
       '#sxc-rstick-ring{position:relative;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,0.08),rgba(10,16,28,0.46));border:2px solid rgba(56,189,248,0.62);box-shadow:0 0 14px rgba(14,165,233,0.22),inset 0 0 12px rgba(56,189,248,0.12);pointer-events:none;box-sizing:border-box;}',
       '#sxc-rstick-ring::before{content:"";position:absolute;left:50%;top:10px;bottom:10px;width:1px;transform:translateX(-50%);background:rgba(125,211,252,0.22);pointer-events:none;}',
@@ -2011,31 +2606,30 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-lock-drop{position:fixed;transform:translate(-50%,-50%);padding:4px 10px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:0.4px;color:#e2e8f0;background:rgba(15,23,42,0.8);border:1.5px solid rgba(148,163,184,0.6);pointer-events:none;z-index:2;display:none;}',
       '#sxc-lock-drop.hot{background:rgba(212,175,55,0.92);color:#0b0f17;border-color:#fff;transform:translate(-50%,-50%) scale(1.12);box-shadow:0 0 14px rgba(245,215,127,0.9);}',
       '#sxc-lock-banner{position:fixed;left:16px;bottom:16px;z-index:8;padding:6px 12px;border-radius:999px;font-size:11px;font-weight:800;background:rgba(212,175,55,0.92);color:#0b0f17;border:1.5px solid #fff;pointer-events:auto;display:none;box-shadow:0 0 14px rgba(212,175,55,0.7);}',
-      '#sxc-editbar{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:6px 9px;border-radius:12px;background:rgba(10,14,22,0.95);border:1.5px solid #38bdf8;color:#f8fafc;font-size:11px;pointer-events:auto;max-width:95vw;max-height:44vh;overflow-y:auto;box-sizing:border-box;}',
-      '#sxc-editbar select,#sxc-editbar button{background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:4px 6px;font-size:10px;font-weight:700;cursor:pointer;}',
+      '#sxc-editbar{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:6px 9px;border-radius:12px;background:rgba(10,14,22,0.95);border:1.5px solid #38bdf8;color:#f8fafc;font-size:11px;pointer-events:auto;max-width:95vw;max-height:44vh;overflow-y:auto;box-sizing:border-box;touch-action:pan-y;}',
+      '#sxc-editbar select,#sxc-editbar button{background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:4px 6px;font-size:10px;font-weight:700;cursor:pointer;touch-action:manipulation;}',
       '#sxc-editbar select{max-width:190px;}',
       '#sxc-editbar input[type=text]{background:#0f172a;color:#f8fafc;border:1px solid #38bdf8;border-radius:6px;padding:4px 6px;font-size:11px;width:96px;touch-action:auto;user-select:text;-webkit-user-select:text;}',
       '#sxc-editbar button.on{background:rgba(14,165,233,0.35);border-color:#38bdf8;color:#e0f2fe;}',
-      '#sxc-cfg{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-direction:column;gap:7px;padding:10px 14px;border-radius:14px;background:rgba(10,14,22,0.96);border:1.5px solid rgba(212,175,55,0.75);color:#f8fafc;font-size:12px;pointer-events:auto;min-width:280px;max-width:92vw;max-height:82vh;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,0.7);box-sizing:border-box;}',
+      '#sxc-editbar button.on-teal{background:rgba(20,184,166,0.38);border-color:#2dd4bf;color:#ccfbf1;}',
+      '#sxc-cfg{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-direction:column;gap:7px;padding:10px 14px;border-radius:14px;background:rgba(10,14,22,0.96);border:1.5px solid rgba(212,175,55,0.75);color:#f8fafc;font-size:12px;pointer-events:auto;min-width:280px;max-width:92vw;max-height:82vh;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,0.7);box-sizing:border-box;touch-action:pan-y;}',
       '#sxc-cfg .row{display:flex;align-items:center;justify-content:space-between;gap:10px;}',
       '#sxc-cfg input[type=range]{width:125px;accent-color:#eab308;}',
       '#sxc-cfg select{background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:3px 6px;font-size:11px;font-weight:700;}',
       '#sxc-cfg .btn-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;}',
-      '#sxc-cfg .btn-row button{flex:1;min-width:80px;padding:6px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;color:#fff;border:1px solid #475569;background:#1e293b;}',
+      '#sxc-cfg .btn-row button{flex:1;min-width:80px;padding:6px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;color:#fff;border:1px solid #475569;background:#1e293b;touch-action:manipulation;}',
       '#sxc-cfg .cfg-sec{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;border-top:1px solid rgba(148,163,184,0.22);padding-top:6px;margin-top:2px;}',
       '#sxc-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(10px);z-index:25;background:rgba(15,23,42,0.94);border:1.5px solid #38bdf8;color:#e0f2fe;border-radius:999px;padding:6px 14px;font-size:11.5px;font-weight:800;pointer-events:none;opacity:0;transition:opacity 0.18s ease,transform 0.18s ease;box-shadow:0 4px 16px rgba(0,0,0,0.6);white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis;}',
       '#sxc-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}',
       '.sxc-ripple{position:fixed;width:28px;height:28px;border-radius:50%;border:2px solid #38bdf8;transform:translate(-50%,-50%) scale(0.5);opacity:0.95;pointer-events:none;z-index:20;animation:sxc-rip 0.25s ease-out forwards;}',
       '@keyframes sxc-rip{to{transform:translate(-50%,-50%) scale(1.7);opacity:0;}}',
-      '@media (max-width: 560px){',
-      '  #sxc-topbar{flex-wrap:wrap;justify-content:center;border-radius:14px;gap:3px;padding:3px 5px;width:calc(100vw - 8px);}',
-      '  #sxc-topbar button{padding:3px 6px;font-size:9.5px;}',
-      '  #sxc-popover{min-width:0;width:calc(100vw - 18px);max-width:340px;}',
-      '  #sxc-editbar{width:calc(100vw - 10px);max-width:98vw;padding:5px 7px;gap:4px;}',
-      '  #sxc-editbar select{max-width:150px;}',
-      '  #sxc-cfg{min-width:0;width:calc(100vw - 16px);max-width:380px;padding:9px 11px;}',
-      '  #sxc-cfg input[type=range]{width:108px;}',
-      '}'
+      '#sxc-root.sxc-portrait #sxc-topbar{flex-wrap:wrap;justify-content:center;border-radius:14px;gap:3px;padding:4px 6px;}',
+      '#sxc-root.sxc-portrait #sxc-topbar button{padding:4px 7px;font-size:10px;}',
+      '#sxc-root.sxc-portrait #sxc-popover{min-width:0;width:calc(100vw - 20px);max-width:350px;}',
+      '#sxc-root.sxc-portrait #sxc-editbar{width:calc(100vw - 12px);padding:5px 7px;gap:4px;}',
+      '#sxc-root.sxc-portrait #sxc-editbar select{max-width:155px;}',
+      '#sxc-root.sxc-portrait #sxc-cfg{min-width:0;width:calc(100vw - 16px);max-width:380px;padding:9px 11px;}',
+      '#sxc-root.sxc-portrait #sxc-cfg input[type=range]{width:108px;}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = 'sxc-multi-v4-style';
@@ -2127,16 +2721,21 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var show = store.overlayVisible && !cfgOpen && !openPopover && (rs.enabled || editMode);
     rightStickEl.style.display = show ? 'flex' : 'none';
     if (!show) return;
-    var vw = window.innerWidth || 800;
-    var vh = window.innerHeight || 400;
-    var scale = getPortraitScale();
+    var vp = getViewport();
+    var port = isPortrait();
+    var scale = getOrientationScale();
     var effRsSize = Math.max(72, Math.round(rs.size * scale));
     var padSize = effRsSize + 18;
     var knobSize = Math.round(effRsSize * 0.38);
     var topSafe = getTopBarBottom() + 4;
+    var botSafe = vp.vh - safeInsets.bottom - 4;
+    var leftSafe = safeInsets.left + 4;
+    var rightSafe = vp.vw - safeInsets.right - 4;
     var halfP = padSize * 0.5;
-    var pxX = Math.max(halfP + 4, Math.min(vw - halfP - 4, (rs.x / 100) * vw));
-    var pxY = Math.max(topSafe + halfP, Math.min(vh - halfP - 4, (rs.y / 100) * vh));
+    var srcX = port ? (typeof rs.px === 'number' ? rs.px : 50) : rs.x;
+    var srcY = port ? (typeof rs.py === 'number' ? rs.py : 84) : rs.y;
+    var pxX = Math.max(leftSafe + halfP, Math.min(rightSafe - halfP, (srcX / 100) * vp.vw));
+    var pxY = Math.max(topSafe + halfP, Math.min(botSafe - halfP, (srcY / 100) * vp.vh));
 
     rightStickEl.style.left = pxX + 'px';
     rightStickEl.style.top = pxY + 'px';
@@ -2200,7 +2799,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var cy0 = rect.top + rect.height * 0.5;
     var dx = t.clientX - cx0;
     var dy = t.clientY - cy0;
-    var maxR = Math.max(22, (rs.size * getPortraitScale()) * 0.38);
+    var maxR = Math.max(22, (rs.size * getOrientationScale()) * 0.38);
     var dist = Math.hypot(dx, dy);
     var clamped = Math.min(dist, maxR);
     var ang = Math.atan2(dy, dx);
@@ -2208,7 +2807,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var ky = dist > 0 ? Math.sin(ang) * clamped : 0;
     rightStickVecX = kx / maxR;
     rightStickVecY = ky / maxR;
-    var out = computeRightStickOutput(rightStickVecX, rightStickVecY);
+    var out = computeRightStickOutput(rightStickVecX, rightStickVecY, 0.06);
     setRightStick(out.x, out.y);
     updateRightStickKnob(kx, ky, true);
   }
@@ -2219,13 +2818,20 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (editMode) {
       if (rightStickDragTouchId === null) return;
       var rs = activeProfile().rightStick;
-      var vw = window.innerWidth || 800;
-      var vh = window.innerHeight || 400;
+      var vp = getViewport();
+      var port = isPortrait();
       for (var k = 0; k < e.changedTouches.length; k++) {
         var dt = e.changedTouches[k];
         if (dt.identifier === rightStickDragTouchId) {
-          rs.x = Math.max(8, Math.min(92, Number(((dt.clientX / vw) * 100).toFixed(1))));
-          rs.y = Math.max(12, Math.min(90, Number(((dt.clientY / vh) * 100).toFixed(1))));
+          var nx = Math.max(8, Math.min(92, Number(((dt.clientX / vp.vw) * 100).toFixed(1))));
+          var ny = Math.max(12, Math.min(92, Number(((dt.clientY / vp.vh) * 100).toFixed(1))));
+          if (port) {
+            rs.px = nx;
+            rs.py = ny;
+          } else {
+            rs.x = nx;
+            rs.y = ny;
+          }
           syncRightStickVisual();
         }
       }
@@ -2259,7 +2865,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null) {
+        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null) {
           resetSwipeCamState();
           setRightStick(0, 0);
         }
@@ -2273,7 +2879,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
     e.preventDefault();
     e.stopPropagation();
     var now = performance.now();
-    var w = window.innerWidth;
+    var vp = getViewport();
+    var w = vp.vw;
     var p = activeProfile();
     var fixedAnc = getFixedStickAnchor();
 
@@ -2356,7 +2963,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
           st.lastX = t.clientX;
           st.lastY = t.clientY;
           st.lastTime = now;
-          if (rightStickTouchId === null) {
+          if (rightStickTouchId === null && btnJoyTouchId === null) {
             queueCamDelta(moveDx, moveDy, now);
           }
         }
@@ -2389,7 +2996,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         st.lastX = t.clientX;
         st.lastY = t.clientY;
         st.lastTime = now;
-        if (rightStickTouchId === null) {
+        if (rightStickTouchId === null && btnJoyTouchId === null) {
           queueCamDelta(dx, dy, now);
         }
       }
@@ -2437,17 +3044,40 @@ cat << 'EOF' > app/src/main/assets/controller.js
   function applyButtonStyle(el, b) {
     var p = activeProfile();
     var act = ACTIONS[b.action] || { hint: '' };
-    var vw = window.innerWidth || 800;
-    var vh = window.innerHeight || 400;
-    var scale = getPortraitScale();
+    var vp = getViewport();
+    var vw = vp.vw;
+    var vh = vp.vh;
+    var port = isPortrait();
+    var scale = getOrientationScale();
     var effSize = Math.max(32, Math.round(getEffectiveSize(b) * scale));
     var effH = (b.style === 'trigger' || b.style === 'mini') ? Math.round(effSize * 0.68) : effSize;
     var activeInMode = isBtnActiveInMode(b);
     var isDrag = getEffectiveDragCam(b);
+    var isJoy = isDrag && getDragCamMode(b) === 'joystick';
     var topSafe = getTopBarBottom() + 4;
+    var botSafe = vh - safeInsets.bottom - 4;
+    var leftSafe = safeInsets.left + 4;
+    var rightSafe = vw - safeInsets.right - 4;
 
-    var pxX = Math.max(effSize * 0.5 + 4, Math.min(vw - effSize * 0.5 - 4, (b.x / 100) * vw));
-    var pxY = Math.max(topSafe + effH * 0.5, Math.min(vh - effH * 0.5 - 4, (b.y / 100) * vh));
+    var rawX, rawY;
+    if (port) {
+      if (typeof b.px === 'number' && typeof b.py === 'number') {
+        rawX = (b.px / 100) * vw;
+        rawY = (b.py / 100) * vh;
+      } else if (portraitAutoCache[b.id]) {
+        rawX = portraitAutoCache[b.id].x;
+        rawY = portraitAutoCache[b.id].y;
+      } else {
+        rawX = (b.x / 100) * vw;
+        rawY = (b.y / 100) * vh;
+      }
+    } else {
+      rawX = (b.x / 100) * vw;
+      rawY = (b.y / 100) * vh;
+    }
+
+    var pxX = Math.max(leftSafe + effSize * 0.5, Math.min(rightSafe - effSize * 0.5, rawX));
+    var pxY = Math.max(topSafe + effH * 0.5, Math.min(botSafe - effH * 0.5, rawY));
 
     el.style.left = pxX + 'px';
     el.style.top = pxY + 'px';
@@ -2462,7 +3092,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var badges = '';
     if (isDrag || b.toggleMode) {
       badges = '<span class="badges">' +
-        (isDrag ? '<span class="bdg">AIM</span>' : '') +
+        (isDrag ? (isJoy ? '<span class="bdg joy">JOY</span>' : '<span class="bdg">AIM</span>') : '') +
         (b.toggleMode ? '<span class="bdg tgl">TGL</span>' : '') +
         '</span>';
     }
@@ -2480,6 +3110,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   function renderButtons() {
     if (!btnLayerEl) return;
+    if (isPortrait()) buildPortraitAutoLayout();
     btnLayerEl.innerHTML = '';
     btnElements = {};
     var btns = activeProfile().buttons;
@@ -2493,6 +3124,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         var activeTouchIds = new Set();
         var dragTouchId = null;
         var camDragState = null;
+        var joyDragState = null;
 
         el.addEventListener('touchstart', function (e) {
           e.preventDefault();
@@ -2520,14 +3152,28 @@ cat << 'EOF' > app/src/main/assets/controller.js
             activeTouchIds.add(e.changedTouches[k].identifier);
           }
 
-          if (getEffectiveDragCam(b) && btnCamTouchId === null && firstTouch) {
-            btnCamTouchId = firstTouch.identifier;
-            camDragState = {
-              id: firstTouch.identifier,
-              lastX: firstTouch.clientX,
-              lastY: firstTouch.clientY,
-              lastTime: performance.now()
-            };
+          if (getEffectiveDragCam(b) && firstTouch) {
+            if (getDragCamMode(b) === 'joystick') {
+              if (btnJoyTouchId === null) {
+                btnJoyTouchId = firstTouch.identifier;
+                btnJoyOriginX = firstTouch.clientX;
+                btnJoyOriginY = firstTouch.clientY;
+                btnJoyRadius = Math.max(46, Math.min(64, Math.round(getEffectiveSize(b) * getOrientationScale() * 0.95)));
+                btnJoyVecX = 0;
+                btnJoyVecY = 0;
+                joyDragState = { id: firstTouch.identifier };
+                resetSwipeCamState();
+                updateBtnJoyUI(true, btnJoyOriginX, btnJoyOriginY, 0, 0, btnJoyRadius);
+              }
+            } else if (btnCamTouchId === null) {
+              btnCamTouchId = firstTouch.identifier;
+              camDragState = {
+                id: firstTouch.identifier,
+                lastX: firstTouch.clientX,
+                lastY: firstTouch.clientY,
+                lastTime: performance.now()
+              };
+            }
           }
 
           if (b.toggleMode) {
@@ -2553,17 +3199,46 @@ cat << 'EOF' > app/src/main/assets/controller.js
           e.stopPropagation();
           if (editMode) {
             if (dragTouchId === null) return;
-            var vw = window.innerWidth || 800;
-            var vh = window.innerHeight || 400;
+            var vp = getViewport();
+            var port = isPortrait();
             for (var k = 0; k < e.changedTouches.length; k++) {
               var t = e.changedTouches[k];
               if (t.identifier === dragTouchId) {
-                b.x = Math.max(3, Math.min(97, Number(((t.clientX / vw) * 100).toFixed(1))));
-                b.y = Math.max(6, Math.min(95, Number(((t.clientY / vh) * 100).toFixed(1))));
+                var nx = Math.max(3, Math.min(97, Number(((t.clientX / vp.vw) * 100).toFixed(1))));
+                var ny = Math.max(6, Math.min(96, Number(((t.clientY / vp.vh) * 100).toFixed(1))));
+                if (port) {
+                  b.px = nx;
+                  b.py = ny;
+                } else {
+                  b.x = nx;
+                  b.y = ny;
+                }
                 applyButtonStyle(el, b);
               }
             }
             return;
+          }
+
+          if (joyDragState) {
+            for (var j = 0; j < e.changedTouches.length; j++) {
+              var jt = e.changedTouches[j];
+              if (jt.identifier === joyDragState.id) {
+                var jdx = jt.clientX - btnJoyOriginX;
+                var jdy = jt.clientY - btnJoyOriginY;
+                var dist = Math.hypot(jdx, jdy);
+                var clamped = Math.min(dist, btnJoyRadius);
+                var ang = Math.atan2(jdy, jdx);
+                var kx = dist > 0 ? Math.cos(ang) * clamped : 0;
+                var ky = dist > 0 ? Math.sin(ang) * clamped : 0;
+                btnJoyVecX = kx / btnJoyRadius;
+                btnJoyVecY = ky / btnJoyRadius;
+                if (rightStickTouchId === null) {
+                  var out = computeRightStickOutput(btnJoyVecX, btnJoyVecY, 0.08);
+                  setRightStick(out.x, out.y);
+                }
+                updateBtnJoyUI(true, btnJoyOriginX, btnJoyOriginY, kx, ky, btnJoyRadius);
+              }
+            }
           }
 
           if (camDragState) {
@@ -2576,7 +3251,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
                 camDragState.lastX = ct.clientX;
                 camDragState.lastY = ct.clientY;
                 camDragState.lastTime = now;
-                if (rightStickTouchId === null) {
+                if (rightStickTouchId === null && btnJoyTouchId === null) {
                   queueCamDelta(dx, dy, now);
                 }
               }
@@ -2600,6 +3275,19 @@ cat << 'EOF' > app/src/main/assets/controller.js
           for (var j = 0; j < e.changedTouches.length; j++) {
             var tid = e.changedTouches[j].identifier;
             activeTouchIds.delete(tid);
+            if (joyDragState && joyDragState.id === tid) {
+              joyDragState = null;
+              if (btnJoyTouchId === tid) {
+                btnJoyTouchId = null;
+                btnJoyVecX = 0;
+                btnJoyVecY = 0;
+                updateBtnJoyUI(false);
+                if (rightStickTouchId === null && camTouchId === null && btnCamTouchId === null) {
+                  resetSwipeCamState();
+                  setRightStick(0, 0);
+                }
+              }
+            }
             if (camDragState && camDragState.id === tid) {
               camDragState = null;
               if (btnCamTouchId === tid) {
@@ -2633,6 +3321,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
   function refreshAllButtonVisuals() {
+    if (isPortrait()) buildPortraitAutoLayout();
     var btns = activeProfile().buttons;
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
@@ -2659,6 +3348,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var b = getSelectedBtn();
     var p = activeProfile();
     var meta = activeMeta();
+    var port = isPortrait();
+    var oTag = port ? '[PORT] ' : '';
     var modeLabel = meta.modeLabels[p.layoutMode] || p.layoutMode.toUpperCase();
 
     var nameSpan = editBarEl.querySelector('#sxc-edit-name');
@@ -2666,14 +3357,19 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var visBtn = editBarEl.querySelector('#sxc-edit-vis');
     var modeVisBtn = editBarEl.querySelector('#sxc-edit-modevis');
     var dragBtn = editBarEl.querySelector('#sxc-edit-drag');
+    var dragModeBtn = editBarEl.querySelector('#sxc-edit-dragmode');
     var latchBtn = editBarEl.querySelector('#sxc-edit-latch');
     var renameBtn = editBarEl.querySelector('#sxc-edit-rename');
     var renameWrap = editBarEl.querySelector('#sxc-edit-renwrap');
     var renameInput = editBarEl.querySelector('#sxc-edit-renin');
+    var alignPortBtn = editBarEl.querySelector('#sxc-edit-alignport');
     var delBtn = editBarEl.querySelector('#sxc-edit-del');
 
+    if (alignPortBtn) {
+      alignPortBtn.style.display = port ? 'inline-block' : 'none';
+    }
     if (renameWrap) {
-      renameWrap.style.display = (editRenamingBtn && b) ? 'inline-flex' : 'none';
+      renameWrap.style.display = (editRenamingBtn && b && !hasNativeTextDialog()) ? 'inline-flex' : 'none';
       if (editRenamingBtn && b && renameInput && document.activeElement !== renameInput) {
         renameInput.value = b.label;
       }
@@ -2681,12 +3377,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
     if (rightStickEditSelected) {
       var rs = p.rightStick || getDefaultRightStick(store.activeProfile);
-      nameSpan.textContent = 'R-STICK (' + rs.size + 'px)';
+      nameSpan.textContent = oTag + 'R-STICK (' + rs.size + 'px)';
       selAction.disabled = true;
       visBtn.disabled = false;
       visBtn.textContent = rs.enabled ? 'Hide' : 'Show';
       modeVisBtn.disabled = true;
       dragBtn.disabled = true;
+      if (dragModeBtn) dragModeBtn.style.display = 'none';
       latchBtn.disabled = true;
       renameBtn.disabled = true;
       delBtn.disabled = true;
@@ -2694,11 +3391,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
       latchBtn.classList.remove('on');
       modeVisBtn.classList.remove('on');
     } else if (!b) {
-      nameSpan.textContent = meta.short + ' · Tap/drag btn or R-STICK';
+      nameSpan.textContent = oTag + meta.short + ' · Tap/drag btn or R-STICK';
       selAction.disabled = true;
       visBtn.disabled = true;
       modeVisBtn.disabled = true;
       dragBtn.disabled = true;
+      if (dragModeBtn) dragModeBtn.style.display = 'none';
       latchBtn.disabled = true;
       renameBtn.disabled = true;
       delBtn.disabled = true;
@@ -2709,7 +3407,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var effSz = getEffectiveSize(b);
       var inMode = b.modes.indexOf(p.layoutMode) !== -1;
       var effDrag = getEffectiveDragCam(b);
-      nameSpan.textContent = b.label + ' (' + effSz + 'px)';
+      var isJoy = getDragCamMode(b) === 'joystick';
+      nameSpan.textContent = oTag + b.label + ' (' + effSz + 'px)';
       selAction.disabled = false;
       selAction.value = ACTIONS[b.action] ? b.action : 'btn:0';
       visBtn.disabled = false;
@@ -2720,6 +3419,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
       dragBtn.disabled = false;
       dragBtn.textContent = 'DragCam: ' + (effDrag ? 'ON' : 'OFF');
       dragBtn.classList.toggle('on', effDrag);
+      if (dragModeBtn) {
+        dragModeBtn.style.display = effDrag ? 'inline-block' : 'none';
+        dragModeBtn.disabled = !effDrag;
+        dragModeBtn.textContent = isJoy ? 'Drag: Joy' : 'Drag: Swipe';
+        dragModeBtn.classList.toggle('on-teal', isJoy);
+      }
       latchBtn.disabled = false;
       latchBtn.textContent = b.toggleMode ? 'Mode: Toggle' : 'Mode: Hold';
       latchBtn.classList.toggle('on', b.toggleMode);
@@ -2775,7 +3480,20 @@ cat << 'EOF' > app/src/main/assets/controller.js
     });
   }
 
-  function openNewSlotPopover() {
+  function triggerCreateSlotFlow() {
+    if (hasNativeSlotDialog()) {
+      openPopover = null;
+      slotFormMode = null;
+      slotDeleteConfirmId = null;
+      editMode = false;
+      cfgOpen = false;
+      releaseAllInputs();
+      syncOverlayVisibility();
+      try {
+        window.SwipeXCloudNative.openCreateSlotDialog(activeMeta().short);
+        return;
+      } catch (e) {}
+    }
     openPopover = 'profile';
     slotFormMode = 'create';
     slotDeleteConfirmId = null;
@@ -2850,7 +3568,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         html += '</div>';
       }
 
-      if (slotFormMode === 'create') {
+      if (slotFormMode === 'create' && !hasNativeSlotDialog()) {
         html +=
           '<div class="slot-form">' +
             '<div class="pop-title" style="padding:0;">Create &amp; Save Custom Slot</div>' +
@@ -2868,7 +3586,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
               '<button id="sxc-slot-form-cancel">Cancel</button>' +
             '</div>' +
           '</div>';
-      } else if (slotFormMode === 'rename' && curIsCustom) {
+      } else if (slotFormMode === 'rename' && curIsCustom && !hasNativeTextDialog()) {
         html +=
           '<div class="slot-form">' +
             '<div class="pop-title" style="padding:0;">Rename Slot</div>' +
@@ -2907,6 +3625,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (newBtn) {
         newBtn.addEventListener('click', function (ev) {
           ev.stopPropagation();
+          if (hasNativeSlotDialog()) {
+            triggerCreateSlotFlow();
+            return;
+          }
           slotFormMode = (slotFormMode === 'create') ? null : 'create';
           slotDeleteConfirmId = null;
           syncPopover();
@@ -2928,6 +3650,17 @@ cat << 'EOF' > app/src/main/assets/controller.js
       if (renBtn) {
         renBtn.addEventListener('click', function (ev) {
           ev.stopPropagation();
+          var cur = store.customSlots[store.activeProfile];
+          if (!cur) return;
+          if (hasNativeTextDialog()) {
+            openPopover = null;
+            slotFormMode = null;
+            syncOverlayVisibility();
+            try {
+              window.SwipeXCloudNative.openTextDialog('rename_slot', 'Rename Custom Slot', cur.name, 'Slot name', 24);
+              return;
+            } catch (e) {}
+          }
           slotFormMode = (slotFormMode === 'rename') ? null : 'rename';
           slotDeleteConfirmId = null;
           syncPopover();
@@ -2991,42 +3724,58 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var tplSel = popMenuEl.querySelector('#sxc-slot-tpl');
       stopInputLeak(nameIn);
       stopInputLeak(tplSel);
+      function submitInlineCreate() {
+        var sName = nameIn ? nameIn.value : '';
+        var tpl = tplSel ? tplSel.value : '__current__';
+        var created = createCustomSlot(sName, tpl);
+        slotFormMode = null;
+        openPopover = null;
+        selectedBtnId = null;
+        rightStickEditSelected = false;
+        releaseAllInputs();
+        renderButtons();
+        syncCfgValues();
+        syncOverlayVisibility();
+        showToast('Saved slot: ' + created.name);
+      }
       if (createOk) {
         createOk.addEventListener('click', function (ev) {
           ev.stopPropagation();
-          var sName = nameIn ? nameIn.value : '';
-          var tpl = tplSel ? tplSel.value : '__current__';
-          var created = createCustomSlot(sName, tpl);
-          slotFormMode = null;
-          openPopover = null;
-          selectedBtnId = null;
-          rightStickEditSelected = false;
-          releaseAllInputs();
-          renderButtons();
-          syncCfgValues();
-          syncOverlayVisibility();
-          showToast('Saved slot: ' + created.name);
+          submitInlineCreate();
+        });
+      }
+      if (nameIn) {
+        nameIn.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') { ev.preventDefault(); submitInlineCreate(); }
         });
       }
 
       var renOk = popMenuEl.querySelector('#sxc-slot-ren-ok');
       var renIn = popMenuEl.querySelector('#sxc-slot-ren-in');
       stopInputLeak(renIn);
+      function submitInlineRename() {
+        var curSlot = store.customSlots[store.activeProfile];
+        if (!curSlot) return;
+        var nextN = renIn ? renIn.value.trim().slice(0, 24) : '';
+        if (nextN) {
+          curSlot.name = nextN;
+          curSlot.short = makeSlotShort(nextN);
+          saveStore();
+          slotFormMode = null;
+          syncCfgValues();
+          syncOverlayVisibility();
+          showToast('Renamed: ' + nextN);
+        }
+      }
       if (renOk) {
         renOk.addEventListener('click', function (ev) {
           ev.stopPropagation();
-          var curSlot = store.customSlots[store.activeProfile];
-          if (!curSlot) return;
-          var nextN = renIn ? renIn.value.trim().slice(0, 24) : '';
-          if (nextN) {
-            curSlot.name = nextN;
-            curSlot.short = makeSlotShort(nextN);
-            saveStore();
-            slotFormMode = null;
-            syncCfgValues();
-            syncOverlayVisibility();
-            showToast('Renamed: ' + nextN);
-          }
+          submitInlineRename();
+        });
+      }
+      if (renIn) {
+        renIn.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') { ev.preventDefault(); submitInlineRename(); }
         });
       }
 
@@ -3045,7 +3794,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
   function syncOverlayVisibility() {
     if (!rootEl) return;
-    if (isLoginPage()) {
+    var hideLogin = isLoginPage();
+    lastLoginHidden = hideLogin;
+    if (hideLogin) {
       rootEl.style.display = 'none';
       releaseAllInputs();
       return;
@@ -3095,6 +3846,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (cfgPanelEl) cfgPanelEl.style.display = cfgOpen ? 'flex' : 'none';
 
     syncLayoutMetrics();
+    refreshAllButtonVisuals();
     syncRightStickVisual();
     syncEditBar();
     syncPopover();
@@ -3102,9 +3854,17 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
 
   function handleViewportResize() {
+    if (!rootEl) return;
+    // Don't disturb active inline input typing during soft-keyboard viewport changes
+    var ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) {
+      return;
+    }
+    pullNativeState();
     syncLayoutMetrics();
     refreshAllButtonVisuals();
     syncRightStickVisual();
+    if (editMode) syncEditBar();
     if (leftStickTouchId === null) updateStickUI(false);
   }
 
@@ -3116,8 +3876,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
     injectStyles();
 
     if (rootEl) {
-      if (rootEl.parentNode !== host) host.appendChild(rootEl);
-      syncOverlayVisibility();
+      var moved = (rootEl.parentNode !== host);
+      if (moved) host.appendChild(rootEl);
+      // Only re-sync when host changed or login page state flipped (NEVER wipe open input dialogs!)
+      var nowLogin = isLoginPage();
+      if (moved || nowLogin !== lastLoginHidden) {
+        syncOverlayVisibility();
+      }
       return;
     }
 
@@ -3141,6 +3906,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
     stickKnobEl.id = 'sxc-stick-knob';
     stickRingEl.appendChild(stickKnobEl);
     rootEl.appendChild(stickRingEl);
+
+    btnJoyRingEl = document.createElement('div');
+    btnJoyRingEl.id = 'sxc-btnjoy-ring';
+    btnJoyKnobEl = document.createElement('div');
+    btnJoyKnobEl.id = 'sxc-btnjoy-knob';
+    btnJoyRingEl.appendChild(btnJoyKnobEl);
+    rootEl.appendChild(btnJoyRingEl);
 
     rightStickEl = document.createElement('div');
     rightStickEl.id = 'sxc-rstick-zone';
@@ -3261,7 +4033,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && camCoastUntil <= performance.now()) {
+        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && camCoastUntil <= performance.now()) {
           setRightStick(0, 0);
         }
       }
@@ -3313,7 +4085,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncOverlayVisibility();
     });
 
-    // Build grouped combo dropdown options
     editBarEl = document.createElement('div');
     editBarEl.id = 'sxc-editbar';
     var optsHtml = '';
@@ -3339,9 +4110,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
         '<button id="sxc-edit-renok" style="background:#0369a1;border-color:#38bdf8;">OK</button>' +
       '</span>' +
       '<button id="sxc-edit-drag">DragCam: OFF</button>' +
+      '<button id="sxc-edit-dragmode" style="display:none;">Drag: Swipe</button>' +
       '<button id="sxc-edit-latch">Mode: Hold</button>' +
       '<button id="sxc-edit-modevis">Mode: ON</button>' +
       '<button id="sxc-edit-vis">Hide</button>' +
+      '<button id="sxc-edit-alignport" style="display:none;background:#1e3a8a;border-color:#60a5fa;">Auto-Align P</button>' +
       '<button id="sxc-edit-add" style="background:#0f766e;border-color:#2dd4bf;">+ Btn</button>' +
       '<button id="sxc-edit-del" style="background:#991b1b;border-color:#f87171;">Del Btn</button>' +
       '<button id="sxc-edit-saveslot" style="background:#b45309;border-color:#fbbf24;">+ Slot</button>' +
@@ -3399,6 +4172,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
     editBarEl.querySelector('#sxc-edit-rename').addEventListener('click', function () {
       var b = getSelectedBtn();
       if (!b) return;
+      if (hasNativeTextDialog()) {
+        try {
+          window.SwipeXCloudNative.openTextDialog('rename_btn', 'Rename Button', b.label, 'Button label (1-10 chars)', 10);
+          return;
+        } catch (e) {}
+      }
       editRenamingBtn = !editRenamingBtn;
       syncEditBar();
       if (editRenamingBtn) {
@@ -3410,7 +4189,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       }
     });
 
-    editBarEl.querySelector('#sxc-edit-renok').addEventListener('click', function () {
+    function commitInlineBtnRename() {
       var b = getSelectedBtn();
       var ri = editBarEl.querySelector('#sxc-edit-renin');
       if (!b || !ri) return;
@@ -3422,6 +4201,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
       }
       editRenamingBtn = false;
       syncEditBar();
+    }
+
+    editBarEl.querySelector('#sxc-edit-renok').addEventListener('click', commitInlineBtnRename);
+    editBarEl.querySelector('#sxc-edit-renin').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); commitInlineBtnRename(); }
     });
 
     editBarEl.querySelector('#sxc-edit-drag').addEventListener('click', function () {
@@ -3433,6 +4217,16 @@ cat << 'EOF' > app/src/main/assets/controller.js
       saveStore();
       refreshAllButtonVisuals();
       syncEditBar();
+    });
+
+    editBarEl.querySelector('#sxc-edit-dragmode').addEventListener('click', function () {
+      var b = getSelectedBtn();
+      if (!b || !getEffectiveDragCam(b)) return;
+      b.dragCamMode = (getDragCamMode(b) === 'joystick') ? 'swipe' : 'joystick';
+      saveStore();
+      refreshAllButtonVisuals();
+      syncEditBar();
+      showToast(b.label + ' DragCam → ' + (b.dragCamMode === 'joystick' ? 'Joystick' : 'Swipe'));
     });
 
     editBarEl.querySelector('#sxc-edit-latch').addEventListener('click', function () {
@@ -3473,6 +4267,23 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncEditBar();
     });
 
+    editBarEl.querySelector('#sxc-edit-alignport').addEventListener('click', function () {
+      var p = activeProfile();
+      for (var i = 0; i < p.buttons.length; i++) {
+        delete p.buttons[i].px;
+        delete p.buttons[i].py;
+      }
+      if (p.rightStick) {
+        delete p.rightStick.px;
+        delete p.rightStick.py;
+      }
+      saveStore();
+      syncLayoutMetrics();
+      refreshAllButtonVisuals();
+      syncRightStickVisual();
+      showToast('Portrait layout auto-aligned');
+    });
+
     editBarEl.querySelector('#sxc-edit-add').addEventListener('click', function () {
       var p = activeProfile();
       var meta = activeMeta();
@@ -3506,7 +4317,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
 
     editBarEl.querySelector('#sxc-edit-saveslot').addEventListener('click', function () {
       saveStore();
-      openNewSlotPopover();
+      triggerCreateSlotFlow();
     });
 
     editBarEl.querySelector('#sxc-edit-reset').addEventListener('click', function () {
@@ -3640,7 +4451,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && camCoastUntil <= performance.now()) {
+        if (camTouchId === null && btnCamTouchId === null && btnJoyTouchId === null && camCoastUntil <= performance.now()) {
           setRightStick(0, 0);
         }
       }
@@ -3662,7 +4473,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     });
 
     cfgPanelEl.querySelector('#sxc-cfg-newslot').addEventListener('click', function () {
-      openNewSlotPopover();
+      triggerCreateSlotFlow();
     });
 
     cfgPanelEl.querySelector('#sxc-cfg-slots').addEventListener('click', function () {
@@ -3709,10 +4520,64 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
+  /* Native Android callbacks */
   window.__SXC_MULTI_V4_SYNC = ensureMounted;
-  window.__SXC_ON_RESIZE = function () {
+
+  window.__SXC_SET_INSETS = function (t, b, l, r) {
+    safeInsets.top = Math.max(0, Math.round(Number(t) || 0));
+    safeInsets.bottom = Math.max(0, Math.round(Number(b) || 0));
+    safeInsets.left = Math.max(0, Math.round(Number(l) || 0));
+    safeInsets.right = Math.max(0, Math.round(Number(r) || 0));
+    handleViewportResize();
+  };
+
+  window.__SXC_ON_RESIZE = function (portHint) {
+    if (typeof portHint === 'boolean') {
+      nativeIsPortrait = portHint;
+    } else {
+      pullNativeState();
+    }
     handleViewportResize();
     setTimeout(handleViewportResize, 120);
+    setTimeout(handleViewportResize, 280);
+  };
+
+  window.__SXC_ON_SLOT_CREATE = function (name, tpl) {
+    var created = createCustomSlot(name, tpl || '__current__');
+    slotFormMode = null;
+    openPopover = null;
+    selectedBtnId = null;
+    rightStickEditSelected = false;
+    editRenamingBtn = false;
+    releaseAllInputs();
+    renderButtons();
+    syncCfgValues();
+    syncOverlayVisibility();
+    showToast('Saved slot: ' + created.name);
+  };
+
+  window.__SXC_ON_TEXT_RESULT = function (tag, val) {
+    var trimmed = String(val || '').trim();
+    if (!trimmed) return;
+    if (tag === 'rename_slot') {
+      var curSlot = store.customSlots[store.activeProfile];
+      if (!curSlot) return;
+      var nextN = trimmed.slice(0, 24);
+      curSlot.name = nextN;
+      curSlot.short = makeSlotShort(nextN);
+      saveStore();
+      syncCfgValues();
+      syncOverlayVisibility();
+      showToast('Renamed: ' + nextN);
+    } else if (tag === 'rename_btn') {
+      var b = getSelectedBtn();
+      if (!b) return;
+      b.label = trimmed.slice(0, 10);
+      saveStore();
+      refreshAllButtonVisuals();
+      syncEditBar();
+      showToast('Renamed btn: ' + b.label);
+    }
   };
 
   function handleFullscreenChange() {
@@ -3731,6 +4596,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
   window.addEventListener('resize', handleViewportResize);
   window.addEventListener('orientationchange', function () {
+    pullNativeState();
     setTimeout(handleViewportResize, 80);
     setTimeout(handleViewportResize, 240);
   });

@@ -82,7 +82,7 @@ jobs:
           ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           [ -f "$ANDROID_JAR" ] || ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | tail -n 1)"
           VERSION_CODE=$((40 + RUN_NUMBER))
-          VERSION_NAME="4.2.${RUN_NUMBER}"
+          VERSION_NAME="4.3.${RUN_NUMBER}"
           echo "Building com.swipexcloud.multi.v4 versionCode=${VERSION_CODE} versionName=${VERSION_NAME}"
           mkdir -p build/classes build/dex
           "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
@@ -103,7 +103,7 @@ jobs:
             "$BT/apksigner" sign --ks build/release.p12 --ks-type PKCS12 \
               --ks-pass env:SIGNING_STORE_PASS --key-pass env:SIGNING_KEY_PASS \
               --ks-key-alias "$SIGNING_KEY_ALIAS" \
-              --out SwipeXCloud-Multi-v4.2.apk build/aligned.apk
+              --out SwipeXCloud-Multi-v4.3.apk build/aligned.apk
             rm -f build/release.p12
             echo "Signed with persistent PKCS12 release keystore."
           elif [ "$REPO_NAME" = "nobody778/SwipeXCloud-WWM" ]; then
@@ -118,14 +118,14 @@ jobs:
             "$BT/apksigner" sign --ks build/debug.keystore \
               --ks-pass pass:android --key-pass pass:android \
               --ks-key-alias androiddebugkey \
-              --out SwipeXCloud-Multi-v4.2.apk build/aligned.apk
+              --out SwipeXCloud-Multi-v4.3.apk build/aligned.apk
           fi
-          "$BT/apksigner" verify --verbose --print-certs SwipeXCloud-Multi-v4.2.apk
+          "$BT/apksigner" verify --verbose --print-certs SwipeXCloud-Multi-v4.3.apk
 
       - name: Upload APK directly
         uses: actions/upload-artifact@v7
         with:
-          name: SwipeXCloud-Multi-v4.2
-          path: SwipeXCloud-Multi-v4.2.apk
+          name: SwipeXCloud-Multi-v4.3
+          path: SwipeXCloud-Multi-v4.3.apk
           archive: false
           
