@@ -50,7 +50,7 @@ cat << 'EOF' > app/src/main/AndroidManifest.xml
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape">
+            android:screenOrientation="unspecified">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -70,6 +70,7 @@ package com.swipexcloud.multi.v4;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Build;
@@ -134,6 +135,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 currentPlatform = target;
                 savePlatform(target);
+                try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
                 closePopup();
                 if (webView != null) {
                     String url = "gfn".equals(target) ? URL_GFN : URL_XCLOUD;
@@ -439,6 +441,33 @@ public class MainActivity extends Activity {
     }
 
 
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        hideSystemUI();
+        if (webView != null) {
+            webView.post(() -> webView.evaluateJavascript(
+                    "if (typeof window.__SXC_ON_RESIZE === 'function') { window.__SXC_ON_RESIZE(); }",
+                    null
+            ));
+        }
+    }
+
+
+    @Override
+    protected void onPause() {
+        try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+        super.onPause();
+    }
+
+
+    @Override
+    protected void onStop() {
+        try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+        super.onStop();
+    }
+
+
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
@@ -466,6 +495,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
         closePopup();
         if (webView != null) {
             rootLayout.removeView(webView);
@@ -482,10 +512,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
 (function () {
   'use strict';
 
-
-  var VERSION = 'Multi v4.1';
+  var VERSION = 'Multi v4.2';
   var STORAGE_KEY = 'sxc_multi_v4_0';
-
 
   if (window.__SXC_MULTI_V4_LOADED) {
     if (typeof window.__SXC_MULTI_V4_SYNC === 'function') {
@@ -495,7 +523,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
   }
   window.__SXC_MULTI_V4_LOADED = true;
 
-
   var BTN_COUNT = 17;
   var btnSources = [];
   var buttons = [];
@@ -504,7 +531,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     buttons.push({ pressed: false, touched: false, value: 0 });
   }
 
-
   var axes = [0, 0, 0, 0];
   var padDirty = true;
   var padSnapshotDirty = true;
@@ -512,7 +538,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var lastPadTimestamp = performance.now();
   var padConnectedFired = false;
   var lastGamepadConnectedAt = 0;
-
 
   var virtualGamepad = {
     id: 'Xbox 360 Controller (XInput STANDARD GAMEPAD)',
@@ -530,7 +555,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   };
 
-
   function advancePadTimestamp(now) {
     var ts = (typeof now === 'number' && isFinite(now)) ? now : performance.now();
     if (ts <= lastPadTimestamp) ts = lastPadTimestamp + 0.01;
@@ -540,12 +564,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
     return ts;
   }
 
-
   function touchPadTimestamp() {
     advancePadTimestamp(performance.now());
     padDirty = true;
   }
-
 
   function anyButtonActive() {
     for (var i = 0; i < BTN_COUNT; i++) {
@@ -553,7 +575,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
     return false;
   }
-
 
   function getPadSnapshot() {
     if (!padSnapshot || padSnapshotDirty) {
@@ -578,7 +599,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     return padSnapshot;
   }
 
-
   function syncButton(idx) {
     var active = btnSources[idx].size > 0;
     var b = buttons[idx];
@@ -590,7 +610,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function acquireBtn(idx, sourceId) {
     if (idx < 0 || idx >= BTN_COUNT) return;
     ensureGamepadConnected();
@@ -598,13 +617,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
     syncButton(idx);
   }
 
-
   function releaseBtn(idx, sourceId) {
     if (idx < 0 || idx >= BTN_COUNT) return;
     btnSources[idx].delete(sourceId);
     syncButton(idx);
   }
-
 
   function setLeftStick(x, y) {
     ensureGamepadConnected();
@@ -617,7 +634,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function setRightStick(x, y) {
     ensureGamepadConnected();
     var nx = Math.max(-1, Math.min(1, x));
@@ -629,7 +645,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function fireGamepadConnected() {
     try {
       advancePadTimestamp(performance.now());
@@ -640,7 +655,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     } catch (e) {}
   }
 
-
   function ensureGamepadConnected() {
     if (!padConnectedFired) {
       padConnectedFired = true;
@@ -648,11 +662,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   var gamepadGetter = function () {
     return [getPadSnapshot(), null, null, null];
   };
-
 
   function defineGetterOn(target, prop) {
     if (!target) return;
@@ -672,7 +684,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function installGamepadHook() {
     defineGetterOn(navigator, 'getGamepads');
     defineGetterOn(navigator, 'webkitGetGamepads');
@@ -682,12 +693,28 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   installGamepadHook();
   setTimeout(fireGamepadConnected, 800);
   setTimeout(fireGamepadConnected, 2500);
   setTimeout(fireGamepadConnected, 5000);
 
+  /* =========================================================
+   * ACTIONS: 17 Singles + ALL 120 2-Button + 68 3-Button Combos
+   * ========================================================= */
+  var BTN_NAME = {
+    0: 'A', 1: 'B', 2: 'X', 3: 'Y',
+    4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT',
+    8: 'View', 9: 'Menu', 10: 'LS', 11: 'RS',
+    12: 'D-Up', 13: 'D-Down', 14: 'D-Left', 15: 'D-Right', 16: 'Xbox'
+  };
+  var BTN_HINT = {
+    0: 'A', 1: 'B', 2: 'X', 3: 'Y',
+    4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT',
+    8: 'VW', 9: 'MN', 10: 'LS', 11: 'RS',
+    12: 'DU', 13: 'DD', 14: 'DL', 15: 'DR', 16: 'XB'
+  };
+  var MOD_SET = { 4: true, 5: true, 6: true, 7: true };
+  var COMBO_ORDER = [7, 6, 5, 4, 0, 1, 2, 3, 10, 11, 12, 13, 14, 15, 8, 9];
 
   var ACTIONS = {
     'btn:0':      { name: 'A (Primary / Jump)',    type: 'single',  btn: 0,  hint: 'A' },
@@ -707,22 +734,145 @@ cat << 'EOF' > app/src/main/assets/controller.js
     'btn:14':     { name: 'D-Left',                type: 'single',  btn: 14, hint: 'LFT' },
     'btn:15':     { name: 'D-Right',               type: 'single',  btn: 15, hint: 'RGT' },
     'btn:16':     { name: 'Xbox Guide',            type: 'single',  btn: 16, hint: 'XBOX' },
-    'combo:rtx':  { name: 'Combo RT + X',          type: 'stagger', mod: 7, key: 2, hint: 'RT+X' },
-    'combo:rty':  { name: 'Combo RT + Y',          type: 'stagger', mod: 7, key: 3, hint: 'RT+Y' },
-    'combo:rta':  { name: 'Combo RT + A',          type: 'stagger', mod: 7, key: 0, hint: 'RT+A' },
-    'combo:rtb':  { name: 'Combo RT + B',          type: 'stagger', mod: 7, key: 1, hint: 'RT+B' },
-    'combo:ltx':  { name: 'Combo LT + X',          type: 'stagger', mod: 6, key: 2, hint: 'LT+X' },
-    'combo:lty':  { name: 'Combo LT + Y',          type: 'stagger', mod: 6, key: 3, hint: 'LT+Y' },
-    'combo:lta':  { name: 'Combo LT + A',          type: 'stagger', mod: 6, key: 0, hint: 'LT+A' },
-    'combo:ltb':  { name: 'Combo LT + B',          type: 'stagger', mod: 6, key: 1, hint: 'LT+B' },
-    'combo:yb':   { name: 'Pair Y + B',            type: 'pair',    a: 3,   b: 1,   hint: 'Y+B' },
-    'combo:ltrt': { name: 'Pair LT + RT',          type: 'pair',    a: 6,   b: 7,   hint: 'LT+RT' },
-    'combo:lbrb': { name: 'Pair LB + RB',          type: 'pair',    a: 4,   b: 5,   hint: 'LB+RB' }
+
+    // Legacy v4.0/v4.1 keys preserved for 100% layout compatibility
+    'combo:rtx':  { name: 'RT + X',    type: 'stagger', mods: [7], keys: [2], hint: 'RT+X' },
+    'combo:rty':  { name: 'RT + Y',    type: 'stagger', mods: [7], keys: [3], hint: 'RT+Y' },
+    'combo:rta':  { name: 'RT + A',    type: 'stagger', mods: [7], keys: [0], hint: 'RT+A' },
+    'combo:rtb':  { name: 'RT + B',    type: 'stagger', mods: [7], keys: [1], hint: 'RT+B' },
+    'combo:ltx':  { name: 'LT + X',    type: 'stagger', mods: [6], keys: [2], hint: 'LT+X' },
+    'combo:lty':  { name: 'LT + Y',    type: 'stagger', mods: [6], keys: [3], hint: 'LT+Y' },
+    'combo:lta':  { name: 'LT + A',    type: 'stagger', mods: [6], keys: [0], hint: 'LT+A' },
+    'combo:ltb':  { name: 'LT + B',    type: 'stagger', mods: [6], keys: [1], hint: 'LT+B' },
+    'combo:yb':   { name: 'Y + B',     type: 'chord',   mods: [],  keys: [3, 1], hint: 'Y+B' },
+    'combo:ltrt': { name: 'LT + RT',   type: 'chord',   mods: [],  keys: [6, 7], hint: 'LT+RT' },
+    'combo:lbrb': { name: 'LB + RB',   type: 'chord',   mods: [],  keys: [4, 5], hint: 'LB+RB' }
   };
 
+  var legacyPairKeys = {
+    '2_7': 'combo:rtx',
+    '3_7': 'combo:rty',
+    '0_7': 'combo:rta',
+    '1_7': 'combo:rtb',
+    '2_6': 'combo:ltx',
+    '3_6': 'combo:lty',
+    '0_6': 'combo:lta',
+    '1_6': 'combo:ltb',
+    '1_3': 'combo:yb',
+    '6_7': 'combo:ltrt',
+    '4_5': 'combo:lbrb'
+  };
 
+  var ACTION_GROUPS = [
+    {
+      label: 'Single Buttons (17)',
+      keys: [
+        'btn:0', 'btn:1', 'btn:2', 'btn:3', 'btn:4', 'btn:5', 'btn:6', 'btn:7',
+        'btn:8', 'btn:9', 'btn:10', 'btn:11', 'btn:12', 'btn:13', 'btn:14', 'btn:15', 'btn:16'
+      ]
+    },
+    { label: '2-Button · Trigger Combos (RT / LT)', keys: [] },
+    { label: '2-Button · Bumper Combos (RB / LB)', keys: [] },
+    { label: '2-Button · Face / Stick / D-Pad / Menu', keys: [] },
+    { label: '3-Button · Dual Trigger / Bumper Combos', keys: [] },
+    { label: '3-Button · Action & Face Chords', keys: [] }
+  ];
+
+  // Generate ALL 120 unordered 2-button combos across the 16 standard buttons (0..15)
+  (function buildTwoButtonCombos() {
+    for (var i = 0; i < COMBO_ORDER.length; i++) {
+      for (var j = i + 1; j < COMBO_ORDER.length; j++) {
+        var a = COMBO_ORDER[i];
+        var b = COMBO_ORDER[j];
+        var lo = Math.min(a, b);
+        var hi = Math.max(a, b);
+        var sig = lo + '_' + hi;
+        var key = legacyPairKeys[sig];
+        if (!key) {
+          key = 'combo2:' + a + '_' + b;
+          var aMod = !!MOD_SET[a];
+          var bMod = !!MOD_SET[b];
+          var isStagger = (aMod && !bMod);
+          ACTIONS[key] = {
+            name: BTN_NAME[a] + ' + ' + BTN_NAME[b],
+            type: isStagger ? 'stagger' : 'chord',
+            mods: isStagger ? [a] : [],
+            keys: isStagger ? [b] : [a, b],
+            hint: BTN_HINT[a] + '+' + BTN_HINT[b]
+          };
+        }
+        if (a === 7 || a === 6) {
+          ACTION_GROUPS[1].keys.push(key);
+        } else if (a === 5 || a === 4) {
+          ACTION_GROUPS[2].keys.push(key);
+        } else {
+          ACTION_GROUPS[3].keys.push(key);
+        }
+      }
+    }
+  })();
+
+  // Register 68 widely used 3-button combos
+  (function buildThreeButtonCombos() {
+    var dualModCombos = [
+      // LT + RT + ... (12)
+      [6, 7, 0], [6, 7, 1], [6, 7, 2], [6, 7, 3],
+      [6, 7, 4], [6, 7, 5], [6, 7, 10], [6, 7, 11],
+      [6, 7, 12], [6, 7, 13], [6, 7, 14], [6, 7, 15],
+      // LB + RB + ... (12)
+      [4, 5, 0], [4, 5, 1], [4, 5, 2], [4, 5, 3],
+      [4, 5, 10], [4, 5, 11], [4, 5, 12], [4, 5, 13],
+      [4, 5, 14], [4, 5, 15], [4, 5, 8], [4, 5, 9],
+      // LT + LB + ... (6)
+      [6, 4, 0], [6, 4, 1], [6, 4, 2], [6, 4, 3], [6, 4, 10], [6, 4, 11],
+      // RT + RB + ... (6)
+      [7, 5, 0], [7, 5, 1], [7, 5, 2], [7, 5, 3], [7, 5, 10], [7, 5, 11],
+      // LT + RB + ... (4)
+      [6, 5, 0], [6, 5, 1], [6, 5, 2], [6, 5, 3],
+      // RT + LB + ... (4)
+      [7, 4, 0], [7, 4, 1], [7, 4, 2], [7, 4, 3]
+    ];
+    var actionChords = [
+      // RT + face pairs (6)
+      [7, 2, 3], [7, 0, 1], [7, 3, 1], [7, 0, 2], [7, 0, 3], [7, 1, 2],
+      // LT + face pairs (6)
+      [6, 2, 3], [6, 0, 1], [6, 3, 1], [6, 0, 2], [6, 0, 3], [6, 1, 2],
+      // RB / LB + face pairs (6)
+      [5, 2, 3], [5, 0, 1], [5, 3, 1], [4, 2, 3], [4, 0, 1], [4, 3, 1],
+      // Face / Stick chords (6)
+      [0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3], [10, 11, 0], [10, 11, 1]
+    ];
+
+    function registerTriplets(list, groupIdx) {
+      for (var i = 0; i < list.length; i++) {
+        var t = list[i];
+        var key = 'combo3:' + t[0] + '_' + t[1] + '_' + t[2];
+        if (ACTIONS[key]) continue;
+        var mods = [];
+        var keys = [];
+        for (var j = 0; j < t.length; j++) {
+          if (MOD_SET[t[j]]) mods.push(t[j]);
+          else keys.push(t[j]);
+        }
+        var isStagger = (mods.length > 0 && keys.length > 0);
+        ACTIONS[key] = {
+          name: BTN_NAME[t[0]] + ' + ' + BTN_NAME[t[1]] + ' + ' + BTN_NAME[t[2]],
+          type: isStagger ? 'stagger' : 'chord',
+          mods: isStagger ? mods : [],
+          keys: isStagger ? keys : t.slice(),
+          hint: BTN_HINT[t[0]] + '+' + BTN_HINT[t[1]] + '+' + BTN_HINT[t[2]]
+        };
+        ACTION_GROUPS[groupIdx].keys.push(key);
+      }
+    }
+    registerTriplets(dualModCombos, 4);
+    registerTriplets(actionChords, 5);
+  })();
+
+  /* =========================================================
+   * PROFILES & CUSTOM HUD SLOTS
+   * ========================================================= */
   var PROFILE_ORDER = ['wwm', 'sb', 'sandrock', 'common'];
-
 
   var PROFILE_META = {
     wwm: {
@@ -759,6 +909,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   };
 
+  function makeSlotShort(name) {
+    var clean = String(name || 'CUSTOM').trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!clean) return 'CUSTOM';
+    return clean.length > 8 ? clean.slice(0, 8).trim() : clean;
+  }
 
   function mkBtn(id, label, action, x, y, size, style, modes, opts) {
     var o = opts || {};
@@ -779,7 +934,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     };
   }
 
-
   function getDefaultRightStick(pid) {
     if (pid === 'wwm') return { enabled: false, x: 50, y: 66, size: 108, sens: 1.0 };
     if (pid === 'sb') return { enabled: false, x: 53, y: 70, size: 112, sens: 1.0 };
@@ -787,21 +941,21 @@ cat << 'EOF' > app/src/main/assets/controller.js
     return { enabled: false, x: 58, y: 68, size: 112, sens: 1.0 };
   }
 
-
   function getDefaultProfile(pid) {
+    var metaPid = PROFILE_META[pid] ? pid : 'common';
     var base = {
       camSens: 1.45,
       camDeadzoneLift: 0.14,
+      camSmooth: 0.40,
       camCurve: 'smooth',
       stickMode: 'floating',
       invertY: false,
       directTap: true,
       opacity: 0.88,
-      layoutMode: PROFILE_META[pid] ? PROFILE_META[pid].defaultMode : 'full',
-      rightStick: getDefaultRightStick(pid),
+      layoutMode: PROFILE_META[metaPid].defaultMode,
+      rightStick: getDefaultRightStick(metaPid),
       buttons: []
     };
-
 
     if (pid === 'wwm') {
       base.buttons = [
@@ -813,7 +967,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
         mkBtn('block',   'BLOCK', 'btn:4',     68, 82, 50, 'action',  ['battle']),
         mkBtn('exec',    'EXEC',  'combo:yb',  69, 65, 46, 'accent',  ['battle']),
 
-
         mkBtn('m1',      'M1',    'combo:rtx', 68, 46, 46, 'mystic',  ['battle']),
         mkBtn('m2',      'M2',    'combo:rty', 75, 40, 46, 'mystic',  ['battle']),
         mkBtn('m3',      'M3',    'combo:rta', 83, 37, 46, 'mystic',  ['battle']),
@@ -821,10 +974,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
         mkBtn('s1',      'S1',    'combo:ltx', 59, 76, 46, 'martial', ['battle']),
         mkBtn('s2',      'S2',    'combo:lty', 60, 59, 46, 'martial', ['battle']),
 
-
         mkBtn('lock',    'LOCK',  'btn:11',    84, 22, 44, 'util',    ['explore', 'battle']),
         mkBtn('rt',      'RT',    'btn:7',     92, 22, 46, 'trigger', ['battle']),
-
 
         mkBtn('lt',      'LT',    'btn:6',     8,  23, 46, 'trigger', ['battle']),
         mkBtn('heal',    'HEAL',  'btn:12',    16, 23, 42, 'util',    ['battle']),
@@ -832,7 +983,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
         mkBtn('horse',   'HORSE', 'btn:14',    8,  38, 42, 'util',    ['battle']),
         mkBtn('sheathe', 'SHETH', 'btn:13',    16, 38, 42, 'util',    ['battle']),
         mkBtn('ls',      'WALK',  'btn:10',    24, 38, 40, 'util',    ['battle']),
-
 
         mkBtn('view',    'MAP',   'btn:8',     29, 11, 38, 'mini',    ['explore', 'battle']),
         mkBtn('menu',    'MENU',  'btn:9',     71, 11, 38, 'mini',    ['battle'])
@@ -849,12 +999,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
         mkBtn('saildn', 'SAIL-', 'btn:1',  77, 37, 48, 'action',  ['sail', 'combat']),
         mkBtn('spy',    'SPY',   'btn:11', 66, 41, 44, 'util',    ['sail', 'combat']),
 
-
         mkBtn('dup',    'UP',    'btn:12', 14, 23, 42, 'util',    ['sail', 'combat']),
         mkBtn('ddn',    'DN',    'btn:13', 14, 41, 42, 'util',    ['sail', 'combat']),
         mkBtn('dlft',   'LFT',   'btn:14', 7,  32, 42, 'util',    ['sail', 'combat']),
         mkBtn('drgt',   'RGT',   'btn:15', 21, 32, 42, 'util',    ['sail', 'combat']),
-
 
         mkBtn('view',   'MAP',   'btn:8',  29, 11, 38, 'mini',    ['sail', 'combat']),
         mkBtn('menu',   'MENU',  'btn:9',  71, 11, 38, 'mini',    ['sail', 'combat'])
@@ -868,21 +1016,30 @@ cat << 'EOF' > app/src/main/assets/controller.js
         mkBtn('sprint', 'SPRINT', 'btn:7',  66, 77, 50, 'trigger', ['town', 'mine']),
         mkBtn('lock',   'LOCK',   'btn:6',  66, 56, 50, 'trigger', ['mine']),
 
-
         mkBtn('tooll',  'TOOL←',  'btn:14', 75, 36, 46, 'util',    ['town', 'mine']),
         mkBtn('toolr',  'TOOL→',  'btn:15', 86, 36, 46, 'util',    ['town', 'mine']),
         mkBtn('cam',    'CAM',    'btn:11', 64, 36, 44, 'util',    ['mine']),
         mkBtn('tab',    'TAB',    'btn:5',  93, 24, 46, 'util',    ['mine']),
-
 
         mkBtn('wheel',  'WHEEL',  'btn:4',  9,  24, 48, 'martial', ['town', 'mine']),
         mkBtn('stow',   'STOW',   'btn:12', 18, 24, 44, 'util',    ['mine']),
         mkBtn('quest',  'QUEST',  'btn:13', 9,  40, 44, 'util',    ['mine']),
         mkBtn('auto',   'AUTO',   'btn:10', 18, 40, 42, 'util',    ['town', 'mine']),
 
-
         mkBtn('view',   'MAP',    'btn:8',  29, 11, 38, 'mini',    ['town', 'mine']),
         mkBtn('menu',   'MENU',   'btn:9',  71, 11, 38, 'mini',    ['town', 'mine'])
+      ];
+    } else if (pid === 'blank') {
+      base.layoutMode = 'full';
+      base.buttons = [
+        mkBtn('a',    'A',    'btn:0', 84, 82, 56, 'primary', ['full']),
+        mkBtn('b',    'B',    'btn:1', 92, 69, 52, 'accent',  ['full']),
+        mkBtn('x',    'X',    'btn:2', 75, 69, 52, 'mystic',  ['full']),
+        mkBtn('y',    'Y',    'btn:3', 84, 56, 52, 'gold',    ['full']),
+        mkBtn('lt',   'LT',   'btn:6', 10, 24, 48, 'trigger', ['full']),
+        mkBtn('rt',   'RT',   'btn:7', 90, 24, 48, 'trigger', ['full']),
+        mkBtn('view', 'VIEW', 'btn:8', 29, 14, 38, 'mini',    ['full']),
+        mkBtn('menu', 'MENU', 'btn:9', 71, 14, 38, 'mini',    ['full'])
       ];
     } else {
       base.buttons = [
@@ -891,22 +1048,18 @@ cat << 'EOF' > app/src/main/assets/controller.js
         mkBtn('x',    'X',    'btn:2',  75, 70, 54, 'mystic',  ['full', 'minimal', 'shooter']),
         mkBtn('y',    'Y',    'btn:3',  84, 56, 54, 'gold',    ['full', 'minimal', 'shooter']),
 
-
         mkBtn('lt',   'LT',   'btn:6',  9,  22, 50, 'trigger', ['full', 'minimal', 'shooter'], { shooterSize: 66, shooterDragCam: true }),
         mkBtn('lb',   'LB',   'btn:4',  19, 22, 46, 'trigger', ['full', 'minimal', 'shooter']),
         mkBtn('rt',   'RT',   'btn:7',  91, 24, 50, 'trigger', ['full', 'minimal', 'shooter'], { shooterSize: 68, shooterDragCam: true }),
         mkBtn('rb',   'RB',   'btn:5',  80, 24, 46, 'trigger', ['full', 'minimal', 'shooter']),
-
 
         mkBtn('dup',  'UP',   'btn:12', 14, 36, 40, 'util',    ['full', 'shooter']),
         mkBtn('ddn',  'DN',   'btn:13', 14, 52, 40, 'util',    ['full', 'shooter']),
         mkBtn('dlft', 'LFT',  'btn:14', 7,  44, 40, 'util',    ['full', 'shooter']),
         mkBtn('drgt', 'RGT',  'btn:15', 21, 44, 40, 'util',    ['full', 'shooter']),
 
-
         mkBtn('ls',   'LS',   'btn:10', 28, 42, 42, 'util',    ['full', 'shooter']),
         mkBtn('rs',   'RS',   'btn:11', 66, 83, 44, 'util',    ['full', 'shooter']),
-
 
         mkBtn('view', 'VIEW', 'btn:8',  29, 11, 38, 'mini',    ['full', 'minimal', 'shooter']),
         mkBtn('menu', 'MENU', 'btn:9',  71, 11, 38, 'mini',    ['full', 'minimal', 'shooter']),
@@ -914,10 +1067,24 @@ cat << 'EOF' > app/src/main/assets/controller.js
       ];
     }
 
-
     return base;
   }
 
+  function cloneProfileData(src) {
+    return JSON.parse(JSON.stringify({
+      camSens: src.camSens,
+      camDeadzoneLift: src.camDeadzoneLift,
+      camSmooth: (typeof src.camSmooth === 'number') ? src.camSmooth : 0.40,
+      camCurve: src.camCurve,
+      stickMode: src.stickMode,
+      invertY: !!src.invertY,
+      directTap: src.directTap !== false,
+      opacity: src.opacity,
+      layoutMode: src.layoutMode,
+      rightStick: src.rightStick,
+      buttons: src.buttons
+    }));
+  }
 
   function getDefaultStore() {
     return {
@@ -929,40 +1096,49 @@ cat << 'EOF' > app/src/main/assets/controller.js
         sb: getDefaultProfile('sb'),
         sandrock: getDefaultProfile('sandrock'),
         common: getDefaultProfile('common')
-      }
+      },
+      customSlotOrder: [],
+      customSlots: {}
     };
   }
 
-
-  function normalizeProfile(pid, p) {
-    var def = getDefaultProfile(pid);
+  function normalizeProfileData(defPid, p, modesList, defaultMode) {
+    var def = getDefaultProfile(defPid);
     if (!p || !Array.isArray(p.buttons)) return def;
-    var meta = PROFILE_META[pid];
-    if (typeof p.camSens !== 'number') p.camSens = def.camSens;
-    if (typeof p.camDeadzoneLift !== 'number') p.camDeadzoneLift = def.camDeadzoneLift;
-    if (p.camCurve !== 'smooth' && p.camCurve !== 'linear') p.camCurve = 'smooth';
+    var modes = Array.isArray(modesList) && modesList.length ? modesList : ['full'];
+    var dMode = defaultMode && modes.indexOf(defaultMode) !== -1 ? defaultMode : modes[0];
+    if (typeof p.camSens !== 'number' || !isFinite(p.camSens)) p.camSens = def.camSens;
+    p.camSens = Math.max(0.4, Math.min(3.0, p.camSens));
+    if (typeof p.camDeadzoneLift !== 'number' || !isFinite(p.camDeadzoneLift)) p.camDeadzoneLift = def.camDeadzoneLift;
+    p.camDeadzoneLift = Math.max(0, Math.min(0.35, p.camDeadzoneLift));
+    if (typeof p.camSmooth !== 'number' || !isFinite(p.camSmooth)) p.camSmooth = def.camSmooth;
+    p.camSmooth = Math.max(0, Math.min(0.85, p.camSmooth));
+    if (p.camCurve !== 'smooth' && p.camCurve !== 'dynamic' && p.camCurve !== 'linear') p.camCurve = 'smooth';
     if (p.stickMode !== 'floating' && p.stickMode !== 'fixed') p.stickMode = 'floating';
     if (typeof p.invertY !== 'boolean') p.invertY = false;
     if (typeof p.directTap !== 'boolean') p.directTap = true;
-    if (typeof p.opacity !== 'number') p.opacity = def.opacity;
-    if (meta.modes.indexOf(p.layoutMode) === -1) p.layoutMode = meta.defaultMode;
+    if (typeof p.opacity !== 'number' || !isFinite(p.opacity)) p.opacity = def.opacity;
+    p.opacity = Math.max(0.25, Math.min(1.0, p.opacity));
+    if (modes.indexOf(p.layoutMode) === -1) p.layoutMode = dMode;
     if (!p.rightStick || typeof p.rightStick !== 'object') {
-      p.rightStick = getDefaultRightStick(pid);
+      p.rightStick = getDefaultRightStick(defPid);
     } else {
-      var drs = getDefaultRightStick(pid);
+      var drs = getDefaultRightStick(defPid);
       if (typeof p.rightStick.enabled !== 'boolean') p.rightStick.enabled = drs.enabled;
       if (typeof p.rightStick.x !== 'number' || !isFinite(p.rightStick.x)) p.rightStick.x = drs.x;
       if (typeof p.rightStick.y !== 'number' || !isFinite(p.rightStick.y)) p.rightStick.y = drs.y;
       if (typeof p.rightStick.size !== 'number' || !isFinite(p.rightStick.size)) p.rightStick.size = drs.size;
       if (typeof p.rightStick.sens !== 'number' || !isFinite(p.rightStick.sens)) p.rightStick.sens = drs.sens;
       p.rightStick.x = Math.max(8, Math.min(92, p.rightStick.x));
-      p.rightStick.y = Math.max(14, Math.min(90, p.rightStick.y));
+      p.rightStick.y = Math.max(12, Math.min(90, p.rightStick.y));
       p.rightStick.size = Math.max(76, Math.min(168, Math.round(p.rightStick.size)));
       p.rightStick.sens = Math.max(0.4, Math.min(2.0, p.rightStick.sens));
     }
     for (var j = 0; j < p.buttons.length; j++) {
       var b = p.buttons[j];
-      if (!Array.isArray(b.modes)) b.modes = meta.modes.slice();
+      if (!b || typeof b !== 'object') continue;
+      if (!ACTIONS[b.action]) b.action = 'btn:0';
+      if (!Array.isArray(b.modes) || b.modes.length === 0) b.modes = modes.slice();
       if (typeof b.visible !== 'boolean') b.visible = true;
       if (typeof b.dragCam !== 'boolean') b.dragCam = false;
       if (typeof b.toggleMode !== 'boolean') b.toggleMode = false;
@@ -972,25 +1148,67 @@ cat << 'EOF' > app/src/main/assets/controller.js
     return p;
   }
 
+  function normalizeProfile(pid, p) {
+    var meta = PROFILE_META[pid] || PROFILE_META.common;
+    return normalizeProfileData(pid, p, meta.modes, meta.defaultMode);
+  }
+
+  function normalizeCustomSlot(sid, s) {
+    if (!s || typeof s !== 'object') return null;
+    var basePid = (s.baseProfile === 'blank' || PROFILE_META[s.baseProfile]) ? s.baseProfile : 'common';
+    var baseMeta = PROFILE_META[basePid] || { modes: ['full'], modeLabels: { full: 'FULL' }, defaultMode: 'full' };
+    var modes = (Array.isArray(s.modes) && s.modes.length) ? s.modes : baseMeta.modes.slice();
+    var modeLabels = (s.modeLabels && typeof s.modeLabels === 'object') ? s.modeLabels : Object.assign({}, baseMeta.modeLabels);
+    var defaultMode = (s.defaultMode && modes.indexOf(s.defaultMode) !== -1) ? s.defaultMode : modes[0];
+    var cleanName = String(s.name || 'Custom HUD').trim().slice(0, 24) || 'Custom HUD';
+    var out = normalizeProfileData(basePid, s, modes, defaultMode);
+    out.id = sid;
+    out.name = cleanName;
+    out.short = makeSlotShort(cleanName);
+    out.baseProfile = basePid;
+    out.modes = modes;
+    out.modeLabels = modeLabels;
+    out.defaultMode = defaultMode;
+    out.createdAt = typeof s.createdAt === 'number' ? s.createdAt : Date.now();
+    out.updatedAt = typeof s.updatedAt === 'number' ? s.updatedAt : out.createdAt;
+    return out;
+  }
 
   function loadStore() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return getDefaultStore();
       var parsed = JSON.parse(raw);
-      if (!parsed || (parsed.version !== VERSION && parsed.version !== 'Multi v4.0') || !parsed.profiles) {
-        return getDefaultStore();
-      }
+      var okVer = parsed && (
+        parsed.version === VERSION ||
+        parsed.version === 'Multi v4.1' ||
+        parsed.version === 'Multi v4.0'
+      );
+      if (!okVer || !parsed.profiles) return getDefaultStore();
       parsed.version = VERSION;
-      if (PROFILE_ORDER.indexOf(parsed.activeProfile) === -1) {
-        parsed.activeProfile = 'wwm';
-      }
-      if (typeof parsed.overlayVisible !== 'boolean') {
-        parsed.overlayVisible = true;
-      }
+      if (typeof parsed.overlayVisible !== 'boolean') parsed.overlayVisible = true;
       for (var k = 0; k < PROFILE_ORDER.length; k++) {
         var pid = PROFILE_ORDER[k];
         parsed.profiles[pid] = normalizeProfile(pid, parsed.profiles[pid]);
+      }
+      var cleanOrder = [];
+      var cleanSlots = {};
+      if (parsed.customSlots && typeof parsed.customSlots === 'object') {
+        var srcOrder = Array.isArray(parsed.customSlotOrder) ? parsed.customSlotOrder : Object.keys(parsed.customSlots);
+        for (var c = 0; c < srcOrder.length; c++) {
+          var sid = srcOrder[c];
+          if (!sid || cleanSlots[sid]) continue;
+          var ns = normalizeCustomSlot(sid, parsed.customSlots[sid]);
+          if (ns) {
+            cleanSlots[sid] = ns;
+            cleanOrder.push(sid);
+          }
+        }
+      }
+      parsed.customSlotOrder = cleanOrder;
+      parsed.customSlots = cleanSlots;
+      if (PROFILE_ORDER.indexOf(parsed.activeProfile) === -1 && !cleanSlots[parsed.activeProfile]) {
+        parsed.activeProfile = 'wwm';
       }
       return parsed;
     } catch (e) {
@@ -998,56 +1216,121 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   var store = loadStore();
 
+  function isCustomSlotId(id) {
+    return !!(store.customSlots && Object.prototype.hasOwnProperty.call(store.customSlots, id));
+  }
 
   function activeProfile() {
-    return store.profiles[store.activeProfile];
+    if (isCustomSlotId(store.activeProfile)) return store.customSlots[store.activeProfile];
+    if (store.profiles[store.activeProfile]) return store.profiles[store.activeProfile];
+    return store.profiles.wwm;
   }
-
 
   function activeMeta() {
-    return PROFILE_META[store.activeProfile];
+    if (isCustomSlotId(store.activeProfile)) {
+      var s = store.customSlots[store.activeProfile];
+      return {
+        id: s.id,
+        short: s.short,
+        name: s.name,
+        isCustom: true,
+        baseProfile: s.baseProfile,
+        modes: s.modes,
+        modeLabels: s.modeLabels,
+        defaultMode: s.defaultMode
+      };
+    }
+    return PROFILE_META[store.activeProfile] || PROFILE_META.wwm;
   }
-
 
   function saveStore() {
     try {
+      if (isCustomSlotId(store.activeProfile)) {
+        store.customSlots[store.activeProfile].updatedAt = Date.now();
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
     } catch (e) {}
   }
 
+  function createCustomSlot(name, templateId) {
+    var cleanName = String(name || '').trim().slice(0, 24);
+    if (!cleanName) cleanName = 'Custom ' + ((store.customSlotOrder ? store.customSlotOrder.length : 0) + 1);
+    var sid = 'slot_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000).toString(36);
+    var srcData, basePid, modes, modeLabels, defaultMode;
 
-  function isShooterBoost(b) {
-    return store.activeProfile === 'common' && activeProfile().layoutMode === 'shooter';
+    if (templateId === '__current__') {
+      var curP = activeProfile();
+      var curM = activeMeta();
+      basePid = curM.isCustom ? curM.baseProfile : curM.id;
+      modes = curM.modes.slice();
+      modeLabels = Object.assign({}, curM.modeLabels);
+      defaultMode = curM.defaultMode;
+      srcData = cloneProfileData(curP);
+    } else if (templateId === 'blank') {
+      basePid = 'blank';
+      modes = ['full'];
+      modeLabels = { full: 'CUSTOM' };
+      defaultMode = 'full';
+      srcData = getDefaultProfile('blank');
+    } else {
+      var tPid = PROFILE_META[templateId] ? templateId : 'common';
+      var tMeta = PROFILE_META[tPid];
+      basePid = tPid;
+      modes = tMeta.modes.slice();
+      modeLabels = Object.assign({}, tMeta.modeLabels);
+      defaultMode = tMeta.defaultMode;
+      srcData = cloneProfileData(store.profiles[tPid] || getDefaultProfile(tPid));
+    }
+
+    var nowTs = Date.now();
+    srcData.id = sid;
+    srcData.name = cleanName;
+    srcData.short = makeSlotShort(cleanName);
+    srcData.baseProfile = basePid;
+    srcData.modes = modes;
+    srcData.modeLabels = modeLabels;
+    srcData.defaultMode = defaultMode;
+    srcData.createdAt = nowTs;
+    srcData.updatedAt = nowTs;
+
+    store.customSlots[sid] = normalizeCustomSlot(sid, srcData);
+    store.customSlotOrder.push(sid);
+    store.activeProfile = sid;
+    saveStore();
+    return store.customSlots[sid];
   }
 
+  function isShooterBoost() {
+    var m = activeMeta();
+    var p = activeProfile();
+    return (store.activeProfile === 'common' || m.baseProfile === 'common') && p.layoutMode === 'shooter';
+  }
 
   function getEffectiveSize(b) {
-    if (isShooterBoost(b) && b.shooterSize > 0) {
+    if (isShooterBoost() && b.shooterSize > 0) {
       return Math.max(b.size, b.shooterSize);
     }
     return b.size;
   }
 
-
   function getEffectiveDragCam(b) {
     if (b.dragCam) return true;
-    if (isShooterBoost(b) && b.shooterDragCam) return true;
+    if (isShooterBoost() && b.shooterDragCam) return true;
     return false;
   }
-
 
   function isBtnActiveInMode(b) {
     var mode = activeProfile().layoutMode;
     return b.visible && b.modes.indexOf(mode) !== -1;
   }
 
-
+  /* =========================================================
+   * MULTI-BUTTON COMBO ENGINE (1, 2, 3+ buttons, gen-guarded)
+   * ========================================================= */
   var activeButtonStates = {};
   var latchedButtons = {};
-
 
   function clearBtnTimers(st) {
     if (!st) return;
@@ -1057,86 +1340,106 @@ cat << 'EOF' > app/src/main/assets/controller.js
     st.timers = [];
   }
 
+  function acquireList(list, srcPrefix) {
+    for (var i = 0; i < list.length; i++) {
+      acquireBtn(list[i], srcPrefix + '_' + i);
+    }
+  }
+
+  function releaseList(list, srcPrefix) {
+    for (var i = 0; i < list.length; i++) {
+      releaseBtn(list[i], srcPrefix + '_' + i);
+    }
+  }
+
+  function allKeysDown(list, srcPrefix) {
+    for (var i = 0; i < list.length; i++) {
+      if (!btnSources[list[i]].has(srcPrefix + '_' + i)) return false;
+    }
+    return true;
+  }
 
   function pressAction(btnId, actionKey) {
     var act = ACTIONS[actionKey];
     if (!act) return;
     var st = activeButtonStates[btnId];
     if (!st) {
-      st = { pressed: false, downAt: 0, keyDownAt: 0, timers: [], actionKey: actionKey };
+      st = { pressed: false, downAt: 0, keyDownAt: 0, timers: [], actionKey: actionKey, gen: 0 };
       activeButtonStates[btnId] = st;
     }
     clearBtnTimers(st);
+    st.gen += 1;
+    var gen = st.gen;
     st.pressed = true;
     st.actionKey = actionKey;
     st.downAt = performance.now();
 
-
     var src = 'btn_' + btnId;
     if (act.type === 'single') {
       acquireBtn(act.btn, src);
-    } else if (act.type === 'pair') {
-      acquireBtn(act.a, src + '_a');
-      acquireBtn(act.b, src + '_b');
+    } else if (act.type === 'chord' || act.type === 'pair') {
+      var chordKeys = act.keys || [act.a, act.b];
+      acquireList(chordKeys, src + '_k');
     } else if (act.type === 'stagger') {
-      acquireBtn(act.mod, src + '_mod');
+      var mods = act.mods || [act.mod];
+      var keys = act.keys || [act.key];
+      acquireList(mods, src + '_m');
       var t1 = setTimeout(function () {
-        if (!st.pressed) return;
+        if (st.gen !== gen || !st.pressed) return;
         st.keyDownAt = performance.now();
-        acquireBtn(act.key, src + '_key');
+        acquireList(keys, src + '_k');
       }, 38);
       st.timers.push(t1);
     }
   }
 
-
   function releaseAction(btnId) {
     var st = activeButtonStates[btnId];
     if (!st || !st.pressed) return;
     st.pressed = false;
+    var gen = st.gen;
     var act = ACTIONS[st.actionKey];
     if (!act) return;
-
 
     var src = 'btn_' + btnId;
     var now = performance.now();
     var elapsed = now - st.downAt;
 
-
     if (act.type === 'single') {
       var remain = Math.max(0, 72 - elapsed);
       if (remain > 0) {
         st.timers.push(setTimeout(function () {
-          if (!st.pressed) releaseBtn(act.btn, src);
+          if (st.gen === gen && !st.pressed) releaseBtn(act.btn, src);
         }, remain));
       } else {
         releaseBtn(act.btn, src);
       }
-    } else if (act.type === 'pair') {
-      var remPair = Math.max(0, 85 - elapsed);
-      if (remPair > 0) {
+    } else if (act.type === 'chord' || act.type === 'pair') {
+      var chordKeys = act.keys || [act.a, act.b];
+      var minChord = chordKeys.length >= 3 ? 95 : 85;
+      var remChord = Math.max(0, minChord - elapsed);
+      if (remChord > 0) {
         st.timers.push(setTimeout(function () {
-          if (!st.pressed) {
-            releaseBtn(act.a, src + '_a');
-            releaseBtn(act.b, src + '_b');
-          }
-        }, remPair));
+          if (st.gen === gen && !st.pressed) releaseList(chordKeys, src + '_k');
+        }, remChord));
       } else {
-        releaseBtn(act.a, src + '_a');
-        releaseBtn(act.b, src + '_b');
+        releaseList(chordKeys, src + '_k');
       }
     } else if (act.type === 'stagger') {
       clearBtnTimers(st);
-      var keyAlreadyDown = btnSources[act.key].has(src + '_key');
-      if (!keyAlreadyDown) {
-        acquireBtn(act.mod, src + '_mod');
+      var mods = act.mods || [act.mod];
+      var keys = act.keys || [act.key];
+      var keysDown = allKeysDown(keys, src + '_k');
+      if (!keysDown) {
+        acquireList(mods, src + '_m');
         var tFire = setTimeout(function () {
-          acquireBtn(act.key, src + '_key');
+          if (st.gen !== gen) return;
+          acquireList(keys, src + '_k');
           var tRelKey = setTimeout(function () {
-            if (!st.pressed) {
-              releaseBtn(act.key, src + '_key');
+            if (st.gen === gen && !st.pressed) {
+              releaseList(keys, src + '_k');
               var tRelMod = setTimeout(function () {
-                if (!st.pressed) releaseBtn(act.mod, src + '_mod');
+                if (st.gen === gen && !st.pressed) releaseList(mods, src + '_m');
               }, 36);
               st.timers.push(tRelMod);
             }
@@ -1148,10 +1451,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
         var keyElapsed = now - st.keyDownAt;
         var remKey = Math.max(0, 90 - keyElapsed);
         var tFinish = setTimeout(function () {
-          if (!st.pressed) {
-            releaseBtn(act.key, src + '_key');
+          if (st.gen === gen && !st.pressed) {
+            releaseList(keys, src + '_k');
             var tMod = setTimeout(function () {
-              if (!st.pressed) releaseBtn(act.mod, src + '_mod');
+              if (st.gen === gen && !st.pressed) releaseList(mods, src + '_m');
             }, 36);
             st.timers.push(tMod);
           }
@@ -1161,20 +1464,25 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
+  /* =========================================================
+   * NATURAL CAMERA TOUCH CONTROLS & ORIENTATION HELPERS
+   * ========================================================= */
   var camAccumX = 0;
   var camAccumY = 0;
+  var camVelX = 0;
+  var camVelY = 0;
   var camTargetX = 0;
   var camTargetY = 0;
   var camOutX = 0;
   var camOutY = 0;
-  var camHoldX = 0;
-  var camHoldY = 0;
-  var camReleaseHoldUntil = 0;
+  var camCoastX = 0;
+  var camCoastY = 0;
+  var camCoastUntil = 0;
+  var camCoastMaxMs = 80;
   var lastCamMoveAt = 0;
   var lastCamSampleAt = 0;
+  var smoothSampleDt = 16.67;
   var lastTickAt = performance.now();
-
 
   var lockRunActive = false;
   var activeSurfaceTouches = {};
@@ -1188,81 +1496,142 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var STICK_RADIUS = 56;
   var cachedPlatform = (typeof location !== 'undefined' && (location.hostname || '').toLowerCase().indexOf('geforcenow.com') !== -1) ? 'gfn' : 'xcloud';
 
-
   function isGfnPlatform() {
     return cachedPlatform === 'gfn';
   }
 
+  function isPortrait() {
+    return (window.innerHeight || 0) > (window.innerWidth || 1);
+  }
+
+  function getPortraitScale() {
+    var vw = window.innerWidth || 800;
+    return vw < 560 ? Math.max(0.76, vw / 560) : 1.0;
+  }
+
+  function getTopBarBottom() {
+    if (topBarEl) {
+      var rect = topBarEl.getBoundingClientRect();
+      if (rect && rect.bottom > 0) return Math.ceil(rect.bottom);
+    }
+    return isPortrait() ? 60 : 40;
+  }
+
+  function getStickRadius() {
+    var vw = window.innerWidth || 800;
+    var vh = window.innerHeight || 400;
+    return isPortrait() ? Math.min(54, Math.max(42, Math.round(Math.min(vw, vh) * 0.125))) : 56;
+  }
 
   function getFixedStickAnchor() {
+    var vw = window.innerWidth || 800;
+    var vh = window.innerHeight || 400;
+    var r = getStickRadius() + 8;
+    var ax = isPortrait() ? Math.round(vw * 0.22) : Math.round(vw * 0.14);
+    var ay = isPortrait() ? Math.round(vh * 0.80) : Math.round(vh * 0.76);
     return {
-      x: Math.round(window.innerWidth * 0.14),
-      y: Math.round(window.innerHeight * 0.76)
+      x: Math.max(r, Math.min(vw - r, ax)),
+      y: Math.max(getTopBarBottom() + r, Math.min(vh - r, ay))
     };
   }
 
+  function applyResponseCurve(mag, mode, lift) {
+    if (mag <= 0.004) return 0;
+    var m = Math.min(1.0, mag);
+    var shaped;
+    if (mode === 'linear') {
+      shaped = m;
+    } else if (mode === 'dynamic') {
+      shaped = Math.pow(m, 1.38);
+    } else {
+      shaped = m * (0.58 + 0.42 * m);
+      if (m > 0.65) {
+        var hi = (m - 0.65) / 0.35;
+        shaped = Math.min(1.0, shaped + hi * hi * 0.14);
+      }
+    }
+    var rampEnd = 0.10;
+    var t = Math.min(1.0, m / rampEnd);
+    var softRamp = t * t * (3 - 2 * t);
+    var effLift = lift * softRamp;
+    return Math.min(1.0, effLift + shaped * (1.0 - effLift));
+  }
 
   function resetSwipeCamState() {
     camAccumX = 0;
     camAccumY = 0;
+    camVelX = 0;
+    camVelY = 0;
     camTargetX = 0;
     camTargetY = 0;
     camOutX = 0;
     camOutY = 0;
-    camHoldX = 0;
-    camHoldY = 0;
-    camReleaseHoldUntil = 0;
+    camCoastX = 0;
+    camCoastY = 0;
+    camCoastUntil = 0;
     lastCamMoveAt = 0;
     lastCamSampleAt = 0;
+    smoothSampleDt = 16.67;
   }
-
 
   function queueCamDelta(dx, dy, now) {
     if (!isFinite(dx) || !isFinite(dy)) return;
     camAccumX += dx;
     camAccumY += dy;
-    camReleaseHoldUntil = 0;
-    if (Math.hypot(camAccumX, camAccumY) >= 0.15) {
+    camCoastUntil = 0;
+    camCoastX = 0;
+    camCoastY = 0;
+    if (Math.hypot(camAccumX, camAccumY) >= 0.12) {
       lastCamMoveAt = now;
     }
   }
 
-
   function flushCamDelta(now, fallbackDt) {
-    if (Math.hypot(camAccumX, camAccumY) < 0.15) return false;
-    var sampleDt = lastCamSampleAt > 0
-      ? Math.max(10, Math.min(55, now - lastCamSampleAt))
-      : Math.max(10, Math.min(55, fallbackDt));
+    if (Math.hypot(camAccumX, camAccumY) < 0.12) return false;
+    var rawDt = lastCamSampleAt > 0
+      ? Math.max(8, Math.min(40, now - lastCamSampleAt))
+      : Math.max(8, Math.min(40, fallbackDt));
+    smoothSampleDt = smoothSampleDt * 0.35 + rawDt * 0.65;
+    var sampleDt = smoothSampleDt;
     lastCamSampleAt = now;
     lastCamMoveAt = now;
-
 
     var dx = camAccumX;
     var dy = camAccumY;
     camAccumX = 0;
     camAccumY = 0;
 
-
     var p = activeProfile();
     var sens = p.camSens;
     var lift = p.camDeadzoneLift;
+    var sm = (typeof p.camSmooth === 'number') ? p.camSmooth : 0.40;
     var gfn = isGfnPlatform();
-    var vx = (dx / sampleDt) * sens * (gfn ? 0.85 : 0.78);
-    var vy = (dy / sampleDt) * sens * (gfn ? 0.78 : 0.72) * (p.invertY ? -1 : 1);
+    var shortSide = Math.min(window.innerWidth || 400, window.innerHeight || 400);
+    var dpiScale = 400 / Math.max(340, Math.min(540, shortSide));
+    var gfnBoost = gfn ? 1.08 : 1.0;
 
+    var instVx = (dx / sampleDt) * sens * dpiScale * 0.90 * gfnBoost;
+    var instVy = (dy / sampleDt) * sens * dpiScale * 0.76 * gfnBoost * (p.invertY ? -1 : 1);
 
-    var mag = Math.hypot(vx, vy);
-    if (mag > 0.001) {
-      var curveExp = gfn ? 0.82 : 0.85;
-      var shaped = (p.camCurve === 'linear') ? mag : Math.pow(mag, curveExp);
-      var curved = Math.min(1.0, lift + shaped * (1.0 - lift));
-      camTargetX = (vx / mag) * curved;
-      camTargetY = (vy / mag) * curved;
+    // Direction-aware velocity smoothing: crisp on reversal, jitter-free on pan
+    var prevV = Math.hypot(camVelX, camVelY);
+    var instV = Math.hypot(instVx, instVy);
+    var vDot = (prevV > 0.01 && instV > 0.01) ? (camVelX * instVx + camVelY * instVy) / (prevV * instV) : 1;
+    var velBlend = (vDot < 0.25) ? 0.90 : (0.86 - sm * 0.36);
+    camVelX += (instVx - camVelX) * velBlend;
+    camVelY += (instVy - camVelY) * velBlend;
+
+    var mag = Math.hypot(camVelX, camVelY);
+    if (mag > 0.004) {
+      var curved = applyResponseCurve(mag, p.camCurve, lift);
+      camTargetX = (camVelX / mag) * curved;
+      camTargetY = (camVelY / mag) * curved;
       return true;
     }
+    camTargetX = 0;
+    camTargetY = 0;
     return false;
   }
-
 
   function finishCamInput(now) {
     if (camTouchId !== null || btnCamTouchId !== null) return;
@@ -1271,55 +1640,68 @@ cat << 'EOF' > app/src/main/assets/controller.js
       return;
     }
     flushCamDelta(now, 16.67);
+    var p = activeProfile();
+    var sm = (typeof p.camSmooth === 'number') ? p.camSmooth : 0.40;
+    var gfn = isGfnPlatform();
     var tgtMag = Math.hypot(camTargetX, camTargetY);
     var outMag = Math.hypot(camOutX, camOutY);
     var hx = tgtMag >= outMag ? camTargetX : camOutX;
     var hy = tgtMag >= outMag ? camTargetY : camOutY;
     var hMag = Math.hypot(hx, hy);
+
     camAccumX = 0;
     camAccumY = 0;
+    camVelX = 0;
+    camVelY = 0;
     camTargetX = 0;
     camTargetY = 0;
     camOutX = 0;
     camOutY = 0;
     lastCamSampleAt = 0;
-    if (hMag > 0.12) {
-      camHoldX = hx;
-      camHoldY = hy;
-      camReleaseHoldUntil = now + (isGfnPlatform() ? 65 : 40);
-      setRightStick(camHoldX, camHoldY);
+    smoothSampleDt = 16.67;
+
+    if (hMag >= 0.26 && sm > 0.05) {
+      // Natural damped flick coast (decays smoothly in tickLoop)
+      camCoastX = hx;
+      camCoastY = hy;
+      camCoastMaxMs = Math.round((gfn ? 120 : 90) * (0.45 + sm));
+      camCoastUntil = now + camCoastMaxMs;
+      setRightStick(camCoastX, camCoastY);
+    } else if (hMag >= 0.08) {
+      // Short crisp micro-release so quick small swipes register before stopping
+      camCoastX = hx;
+      camCoastY = hy;
+      camCoastMaxMs = gfn ? 36 : 22;
+      camCoastUntil = now + camCoastMaxMs;
+      setRightStick(camCoastX, camCoastY);
     } else {
-      camHoldX = 0;
-      camHoldY = 0;
-      camReleaseHoldUntil = 0;
+      camCoastX = 0;
+      camCoastY = 0;
+      camCoastUntil = 0;
       setRightStick(0, 0);
     }
   }
 
-
   function computeRightStickOutput(nx, ny) {
     var mag = Math.hypot(nx, ny);
-    var innerDz = 0.08;
+    var innerDz = 0.06;
     if (mag <= innerDz) return { x: 0, y: 0 };
     var p = activeProfile();
     var rs = p.rightStick;
     var rsSens = (rs && typeof rs.sens === 'number') ? rs.sens : 1.0;
     var norm = Math.min(1, (mag - innerDz) / (1 - innerDz));
-    var shaped = (p.camCurve === 'linear') ? norm : Math.pow(norm, 1.15);
-    var lift = p.camDeadzoneLift;
-    var liftScaled = lift * Math.min(1, rsSens);
-    var outMag = Math.min(1.0, liftScaled + shaped * (1.0 - lift) * rsSens);
+    var outMag = applyResponseCurve(norm * rsSens, p.camCurve, p.camDeadzoneLift);
     return {
       x: (nx / mag) * outMag,
       y: (ny / mag) * outMag * (p.invertY ? -1 : 1)
     };
   }
 
-
   function releaseAllInputs() {
     for (var id in activeButtonStates) {
       if (Object.prototype.hasOwnProperty.call(activeButtonStates, id)) {
         clearBtnTimers(activeButtonStates[id]);
+        activeButtonStates[id].gen += 1;
         activeButtonStates[id].pressed = false;
       }
     }
@@ -1351,7 +1733,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     updateLockRunPill();
   }
 
-
   function tickLoop() {
     var now = performance.now();
     var frameDt = Math.max(4, Math.min(60, now - lastTickAt));
@@ -1359,7 +1740,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var dtScale = frameDt / 16.6667;
     var gfn = isGfnPlatform();
     var camActive = (camTouchId !== null || btnCamTouchId !== null);
-
+    var p = activeProfile();
+    var sm = (typeof p.camSmooth === 'number') ? p.camSmooth : 0.40;
 
     if (rightStickTouchId !== null) {
       var rOut = computeRightStickOutput(rightStickVecX, rightStickVecY);
@@ -1367,43 +1749,63 @@ cat << 'EOF' > app/src/main/assets/controller.js
       resetSwipeCamState();
     } else if (camActive) {
       var flushed = flushCamDelta(now, frameDt);
-      if (!flushed && now - lastCamMoveAt > (gfn ? 80 : 55)) {
-        var decay = Math.pow(0.68, dtScale);
+      if (!flushed && now - lastCamMoveAt > (gfn ? 58 : 42)) {
+        var decay = Math.pow(0.62, dtScale);
         camTargetX *= decay;
         camTargetY *= decay;
-        if (Math.hypot(camTargetX, camTargetY) < 0.02) {
+        camVelX *= decay;
+        camVelY *= decay;
+        if (Math.hypot(camTargetX, camTargetY) < 0.015) {
           camTargetX = 0;
           camTargetY = 0;
+          camVelX = 0;
+          camVelY = 0;
           lastCamSampleAt = 0;
         }
       }
-      var alpha = 1 - Math.pow(1 - 0.65, dtScale);
+      var dot = camTargetX * camOutX + camTargetY * camOutY;
+      var baseAlpha = 0.82 - sm * 0.42;
+      if (dot < 0.0) baseAlpha = Math.min(0.92, baseAlpha + 0.22);
+      var alpha = 1 - Math.pow(1 - baseAlpha, dtScale);
       camOutX += (camTargetX - camOutX) * alpha;
       camOutY += (camTargetY - camOutY) * alpha;
-      if (Math.hypot(camOutX, camOutY) < 0.015 && camTargetX === 0 && camTargetY === 0) {
+      if (Math.hypot(camOutX, camOutY) < 0.012 && camTargetX === 0 && camTargetY === 0) {
         camOutX = 0;
         camOutY = 0;
       }
       setRightStick(camOutX, camOutY);
-    } else if (camReleaseHoldUntil > now) {
-      setRightStick(camHoldX, camHoldY);
-    } else if (camOutX !== 0 || camOutY !== 0 || camHoldX !== 0 || camHoldY !== 0 || axes[2] !== 0 || axes[3] !== 0) {
+    } else if (camCoastUntil > now) {
+      var cMag = Math.hypot(camCoastX, camCoastY);
+      if (camCoastMaxMs > 40) {
+        var cDecay = Math.pow(0.70 + sm * 0.16, dtScale);
+        camCoastX *= cDecay;
+        camCoastY *= cDecay;
+      }
+      if (cMag < 0.03) {
+        camCoastUntil = 0;
+        camCoastX = 0;
+        camCoastY = 0;
+        setRightStick(0, 0);
+      } else {
+        setRightStick(camCoastX, camCoastY);
+      }
+    } else if (camOutX !== 0 || camOutY !== 0 || camCoastX !== 0 || camCoastY !== 0 || axes[2] !== 0 || axes[3] !== 0) {
       resetSwipeCamState();
       setRightStick(0, 0);
     }
-
 
     if (axes[0] !== 0 || axes[1] !== 0 || axes[2] !== 0 || axes[3] !== 0 || anyButtonActive() || padDirty) {
       advancePadTimestamp(now);
       padDirty = false;
     }
 
-
     requestAnimationFrame(tickLoop);
   }
   requestAnimationFrame(tickLoop);
 
-
+  /* =========================================================
+   * UI ELEMENTS & STATE
+   * ========================================================= */
   var rootEl = null;
   var surfaceEl = null;
   var btnLayerEl = null;
@@ -1418,15 +1820,29 @@ cat << 'EOF' > app/src/main/assets/controller.js
   var editBarEl = null;
   var cfgPanelEl = null;
   var popMenuEl = null;
-
+  var toastEl = null;
+  var toastTimer = null;
 
   var editMode = false;
   var selectedBtnId = null;
   var rightStickEditSelected = false;
+  var editRenamingBtn = false;
   var cfgOpen = false;
-  var openPopover = null;
+  var openPopover = null; // null | 'platform' | 'profile'
+  var slotFormMode = null; // null | 'create' | 'rename'
+  var slotDeleteConfirmId = null;
+  var slotDeleteConfirmTimer = null;
   var btnElements = {};
 
+  function showToast(msg) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      if (toastEl) toastEl.classList.remove('show');
+    }, 1900);
+  }
 
   function escapeHtml(str) {
     return String(str)
@@ -1435,7 +1851,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
   }
-
 
   function detectPlatform() {
     var h = (location.hostname || '').toLowerCase();
@@ -1457,9 +1872,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     return 'xcloud';
   }
 
-
   function triggerSwitchPlatform(target) {
     openPopover = null;
+    slotFormMode = null;
     cfgOpen = false;
     editMode = false;
     releaseAllInputs();
@@ -1472,9 +1887,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     location.href = (target === 'gfn') ? 'https://play.geforcenow.com' : 'https://www.xbox.com/play';
   }
 
-
   function triggerReloadPage() {
     openPopover = null;
+    slotFormMode = null;
     cfgOpen = false;
     releaseAllInputs();
     try {
@@ -1485,7 +1900,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     } catch (e) {}
     location.reload();
   }
-
 
   function isLoginPage() {
     var h = (location.hostname || '').toLowerCase();
@@ -1508,6 +1922,32 @@ cat << 'EOF' > app/src/main/assets/controller.js
     );
   }
 
+  function syncLayoutMetrics() {
+    STICK_RADIUS = getStickRadius();
+    var topB = getTopBarBottom();
+    var vh = window.innerHeight || 400;
+    if (surfaceEl) surfaceEl.style.top = (topB + 4) + 'px';
+    if (editBarEl) {
+      editBarEl.style.top = (topB + 4) + 'px';
+      editBarEl.style.maxHeight = Math.max(120, Math.round(vh * 0.44)) + 'px';
+    }
+    if (cfgPanelEl) {
+      cfgPanelEl.style.top = (topB + 4) + 'px';
+      cfgPanelEl.style.maxHeight = Math.max(150, vh - topB - 14) + 'px';
+    }
+    if (popMenuEl) {
+      popMenuEl.style.top = (topB + 4) + 'px';
+      popMenuEl.style.maxHeight = Math.max(150, vh - topB - 14) + 'px';
+    }
+    if (stickRingEl && stickKnobEl) {
+      var ringSz = Math.round(STICK_RADIUS * 2.07);
+      var knobSz = Math.round(ringSz * 0.38);
+      stickRingEl.style.width = ringSz + 'px';
+      stickRingEl.style.height = ringSz + 'px';
+      stickKnobEl.style.width = knobSz + 'px';
+      stickKnobEl.style.height = knobSz + 'px';
+    }
+  }
 
   function injectStyles() {
     if (document.getElementById('sxc-multi-v4-style')) return;
@@ -1515,20 +1955,28 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-root{position:fixed;inset:0;z-index:2147483647;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;font-family:system-ui,-apple-system,sans-serif;touch-action:none;}',
       '#sxc-surface{position:fixed;top:44px;left:0;right:0;bottom:0;pointer-events:auto;touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;z-index:1;}',
       '#sxc-buttons{position:fixed;inset:0;pointer-events:none;z-index:3;}',
-      '#sxc-topbar{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:12;display:flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(10,14,22,0.82);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(6px);pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,0.5);white-space:nowrap;}',
+      '#sxc-topbar{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:12;display:flex;align-items:center;gap:4px;padding:3px 7px;border-radius:999px;background:rgba(10,14,22,0.84);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(6px);pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,0.5);white-space:nowrap;max-width:calc(100vw - 8px);box-sizing:border-box;}',
       '#sxc-topbar button{background:rgba(255,255,255,0.1);color:#eef2f7;border:1px solid rgba(255,255,255,0.18);border-radius:999px;padding:3px 7px;font-size:10px;font-weight:800;cursor:pointer;touch-action:manipulation;letter-spacing:0.2px;}',
       '#sxc-topbar button.active{background:rgba(212,175,55,0.38);border-color:#f5d77f;color:#fff7d6;}',
       '#sxc-topbar button.active-cyan{background:rgba(14,165,233,0.38);border-color:#38bdf8;color:#e0f2fe;box-shadow:0 0 8px rgba(56,189,248,0.45);}',
       '#sxc-topbar #sxc-btn-plat{background:rgba(16,185,129,0.28);border-color:#34d399;color:#d1fae5;}',
       '#sxc-topbar #sxc-btn-plat.gfn{background:rgba(118,185,0,0.32);border-color:#a3e635;color:#ecfccb;}',
       '#sxc-topbar #sxc-btn-prof{background:rgba(245,158,11,0.28);border-color:#fbbf24;color:#fef3c7;}',
-      '#sxc-popover{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:16;display:none;flex-direction:column;gap:5px;padding:8px;border-radius:12px;background:rgba(10,14,22,0.96);border:1.5px solid rgba(56,189,248,0.65);box-shadow:0 8px 24px rgba(0,0,0,0.7);pointer-events:auto;min-width:190px;}',
-      '#sxc-popover .pop-title{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;padding:0 4px 2px;}',
-      '#sxc-popover button{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(30,41,59,0.85);color:#f8fafc;border:1px solid rgba(71,85,105,0.8);border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:pointer;text-align:left;}',
+      '#sxc-popover{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:16;display:none;flex-direction:column;gap:5px;padding:9px;border-radius:12px;background:rgba(10,14,22,0.97);border:1.5px solid rgba(56,189,248,0.65);box-shadow:0 8px 24px rgba(0,0,0,0.75);pointer-events:auto;min-width:230px;max-width:92vw;max-height:80vh;overflow-y:auto;box-sizing:border-box;}',
+      '#sxc-popover .pop-title{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;padding:3px 4px 1px;}',
+      '#sxc-popover .pop-sep{height:1px;background:rgba(148,163,184,0.22);margin:3px 0;}',
+      '#sxc-popover button{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(30,41,59,0.88);color:#f8fafc;border:1px solid rgba(71,85,105,0.8);border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:pointer;text-align:left;}',
       '#sxc-popover button.cur{background:rgba(14,165,233,0.3);border-color:#38bdf8;color:#fff;}',
+      '#sxc-popover button.custom-tag{border-color:rgba(245,158,11,0.55);}',
+      '#sxc-popover button.custom-tag.cur{background:rgba(245,158,11,0.28);border-color:#fbbf24;color:#fffbeb;}',
+      '#sxc-popover .pop-empty{font-size:11px;color:#94a3b8;padding:3px 6px;font-style:italic;}',
+      '#sxc-popover .slot-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px;}',
+      '#sxc-popover .slot-actions button{flex:1;min-width:60px;justify-content:center;text-align:center;padding:6px 6px;font-size:10.5px;}',
+      '#sxc-popover .slot-form{display:flex;flex-direction:column;gap:6px;padding:7px;border-radius:9px;background:rgba(15,23,42,0.95);border:1px solid rgba(56,189,248,0.4);margin-top:2px;}',
+      '#sxc-popover .slot-form input,#sxc-popover .slot-form select{background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:7px;padding:7px 8px;font-size:12px;width:100%;box-sizing:border-box;touch-action:auto;user-select:text;-webkit-user-select:text;}',
       '.sxc-btn{position:fixed;transform:translate(-50%,-50%);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;color:#f8fafc;transition:transform 0.05s ease,box-shadow 0.06s ease;box-sizing:border-box;text-align:center;line-height:1.05;}',
       '.sxc-btn .lbl{font-weight:800;letter-spacing:0.2px;text-shadow:0 1px 3px rgba(0,0,0,0.9);pointer-events:none;}',
-      '.sxc-btn .sub{font-size:8px;opacity:0.78;font-weight:700;margin-top:1px;pointer-events:none;}',
+      '.sxc-btn .sub{font-size:8px;opacity:0.82;font-weight:700;margin-top:1px;pointer-events:none;white-space:nowrap;}',
       '.sxc-btn .badges{position:absolute;top:-5px;right:-4px;display:flex;gap:2px;pointer-events:none;}',
       '.sxc-btn .bdg{font-size:7px;font-weight:900;padding:1px 3px;border-radius:4px;background:#0f172a;border:1px solid #38bdf8;color:#7dd3fc;}',
       '.sxc-btn .bdg.tgl{border-color:#facc15;color:#fde047;}',
@@ -1563,24 +2011,37 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '#sxc-lock-drop{position:fixed;transform:translate(-50%,-50%);padding:4px 10px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:0.4px;color:#e2e8f0;background:rgba(15,23,42,0.8);border:1.5px solid rgba(148,163,184,0.6);pointer-events:none;z-index:2;display:none;}',
       '#sxc-lock-drop.hot{background:rgba(212,175,55,0.92);color:#0b0f17;border-color:#fff;transform:translate(-50%,-50%) scale(1.12);box-shadow:0 0 14px rgba(245,215,127,0.9);}',
       '#sxc-lock-banner{position:fixed;left:16px;bottom:16px;z-index:8;padding:6px 12px;border-radius:999px;font-size:11px;font-weight:800;background:rgba(212,175,55,0.92);color:#0b0f17;border:1.5px solid #fff;pointer-events:auto;display:none;box-shadow:0 0 14px rgba(212,175,55,0.7);}',
-      '#sxc-editbar{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:6px 9px;border-radius:12px;background:rgba(10,14,22,0.94);border:1.5px solid #38bdf8;color:#f8fafc;font-size:11px;pointer-events:auto;max-width:95vw;}',
+      '#sxc-editbar{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:6px 9px;border-radius:12px;background:rgba(10,14,22,0.95);border:1.5px solid #38bdf8;color:#f8fafc;font-size:11px;pointer-events:auto;max-width:95vw;max-height:44vh;overflow-y:auto;box-sizing:border-box;}',
       '#sxc-editbar select,#sxc-editbar button{background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:4px 6px;font-size:10px;font-weight:700;cursor:pointer;}',
+      '#sxc-editbar select{max-width:190px;}',
+      '#sxc-editbar input[type=text]{background:#0f172a;color:#f8fafc;border:1px solid #38bdf8;border-radius:6px;padding:4px 6px;font-size:11px;width:96px;touch-action:auto;user-select:text;-webkit-user-select:text;}',
       '#sxc-editbar button.on{background:rgba(14,165,233,0.35);border-color:#38bdf8;color:#e0f2fe;}',
-      '#sxc-cfg{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-direction:column;gap:7px;padding:10px 14px;border-radius:14px;background:rgba(10,14,22,0.95);border:1.5px solid rgba(212,175,55,0.75);color:#f8fafc;font-size:12px;pointer-events:auto;min-width:280px;max-width:92vw;max-height:82vh;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,0.7);}',
+      '#sxc-cfg{position:fixed;top:36px;left:50%;transform:translateX(-50%);z-index:14;display:none;flex-direction:column;gap:7px;padding:10px 14px;border-radius:14px;background:rgba(10,14,22,0.96);border:1.5px solid rgba(212,175,55,0.75);color:#f8fafc;font-size:12px;pointer-events:auto;min-width:280px;max-width:92vw;max-height:82vh;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,0.7);box-sizing:border-box;}',
       '#sxc-cfg .row{display:flex;align-items:center;justify-content:space-between;gap:10px;}',
       '#sxc-cfg input[type=range]{width:125px;accent-color:#eab308;}',
       '#sxc-cfg select{background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:3px 6px;font-size:11px;font-weight:700;}',
-      '#sxc-cfg .btn-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;}',
+      '#sxc-cfg .btn-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;}',
       '#sxc-cfg .btn-row button{flex:1;min-width:80px;padding:6px 8px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;color:#fff;border:1px solid #475569;background:#1e293b;}',
+      '#sxc-cfg .cfg-sec{font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.5px;border-top:1px solid rgba(148,163,184,0.22);padding-top:6px;margin-top:2px;}',
+      '#sxc-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(10px);z-index:25;background:rgba(15,23,42,0.94);border:1.5px solid #38bdf8;color:#e0f2fe;border-radius:999px;padding:6px 14px;font-size:11.5px;font-weight:800;pointer-events:none;opacity:0;transition:opacity 0.18s ease,transform 0.18s ease;box-shadow:0 4px 16px rgba(0,0,0,0.6);white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis;}',
+      '#sxc-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}',
       '.sxc-ripple{position:fixed;width:28px;height:28px;border-radius:50%;border:2px solid #38bdf8;transform:translate(-50%,-50%) scale(0.5);opacity:0.95;pointer-events:none;z-index:20;animation:sxc-rip 0.25s ease-out forwards;}',
-      '@keyframes sxc-rip{to{transform:translate(-50%,-50%) scale(1.7);opacity:0;}}'
+      '@keyframes sxc-rip{to{transform:translate(-50%,-50%) scale(1.7);opacity:0;}}',
+      '@media (max-width: 560px){',
+      '  #sxc-topbar{flex-wrap:wrap;justify-content:center;border-radius:14px;gap:3px;padding:3px 5px;width:calc(100vw - 8px);}',
+      '  #sxc-topbar button{padding:3px 6px;font-size:9.5px;}',
+      '  #sxc-popover{min-width:0;width:calc(100vw - 18px);max-width:340px;}',
+      '  #sxc-editbar{width:calc(100vw - 10px);max-width:98vw;padding:5px 7px;gap:4px;}',
+      '  #sxc-editbar select{max-width:150px;}',
+      '  #sxc-cfg{min-width:0;width:calc(100vw - 16px);max-width:380px;padding:9px 11px;}',
+      '  #sxc-cfg input[type=range]{width:108px;}',
+      '}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = 'sxc-multi-v4-style';
     style.textContent = css;
     (document.head || document.documentElement).appendChild(style);
   }
-
 
   function spawnTapRipple(x, y) {
     if (!rootEl) return;
@@ -1592,7 +2053,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     setTimeout(function () { if (r.parentNode) r.parentNode.removeChild(r); }, 270);
   }
 
-
   function forwardDirectScreenTap(x, y) {
     if (!activeProfile().directTap || !rootEl) return;
     var prevDisplay = rootEl.style.display;
@@ -1600,7 +2060,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var target = document.elementFromPoint(x, y);
     rootEl.style.display = prevDisplay;
     spawnTapRipple(x, y);
-
 
     if (!target || target === document.documentElement || target === document.body) return;
     try {
@@ -1618,10 +2077,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
     } catch (e) {}
   }
 
-
   function updateStickUI(active, ox, oy, dx, dy, hotLock) {
     if (!stickRingEl || !stickKnobEl || !lockDropEl) return;
     var p = activeProfile();
+    var ringSz = Math.round(STICK_RADIUS * 2.07);
+    var center = ringSz * 0.5;
     if (!active) {
       lockDropEl.style.display = 'none';
       lockDropEl.classList.remove('hot');
@@ -1631,8 +2091,8 @@ cat << 'EOF' > app/src/main/assets/controller.js
         stickRingEl.classList.add('fixed-idle');
         stickRingEl.style.left = anc.x + 'px';
         stickRingEl.style.top = anc.y + 'px';
-        stickKnobEl.style.left = '58px';
-        stickKnobEl.style.top = '58px';
+        stickKnobEl.style.left = center + 'px';
+        stickKnobEl.style.top = center + 'px';
       } else {
         stickRingEl.style.display = 'none';
         stickRingEl.classList.remove('fixed-idle');
@@ -1643,11 +2103,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
     stickRingEl.classList.remove('fixed-idle');
     stickRingEl.style.left = ox + 'px';
     stickRingEl.style.top = oy + 'px';
-    stickKnobEl.style.left = (58 + dx) + 'px';
-    stickKnobEl.style.top = (58 + dy) + 'px';
+    stickKnobEl.style.left = (center + dx) + 'px';
+    stickKnobEl.style.top = (center + dy) + 'px';
 
-
-    var dropY = Math.max(58, oy - 96);
+    var dropY = Math.max(getTopBarBottom() + 26, oy - 96);
     lockDropEl.style.display = 'block';
     lockDropEl.style.left = ox + 'px';
     lockDropEl.style.top = dropY + 'px';
@@ -1655,13 +2114,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
     else lockDropEl.classList.remove('hot');
   }
 
-
   function updateRightStickKnob(dxPx, dyPx, active) {
     if (!rightStickEl || !rightStickKnobEl) return;
     rightStickKnobEl.style.transform = 'translate(calc(-50% + ' + dxPx.toFixed(1) + 'px), calc(-50% + ' + dyPx.toFixed(1) + 'px))';
     rightStickEl.classList.toggle('active', !!active);
   }
-
 
   function syncRightStickVisual() {
     if (!rightStickEl || !rightStickRingEl || !rightStickKnobEl) return;
@@ -1670,15 +2127,24 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var show = store.overlayVisible && !cfgOpen && !openPopover && (rs.enabled || editMode);
     rightStickEl.style.display = show ? 'flex' : 'none';
     if (!show) return;
-    var padSize = rs.size + 18;
-    var knobSize = Math.round(rs.size * 0.38);
-    rightStickEl.style.left = rs.x + '%';
-    rightStickEl.style.top = rs.y + '%';
+    var vw = window.innerWidth || 800;
+    var vh = window.innerHeight || 400;
+    var scale = getPortraitScale();
+    var effRsSize = Math.max(72, Math.round(rs.size * scale));
+    var padSize = effRsSize + 18;
+    var knobSize = Math.round(effRsSize * 0.38);
+    var topSafe = getTopBarBottom() + 4;
+    var halfP = padSize * 0.5;
+    var pxX = Math.max(halfP + 4, Math.min(vw - halfP - 4, (rs.x / 100) * vw));
+    var pxY = Math.max(topSafe + halfP, Math.min(vh - halfP - 4, (rs.y / 100) * vh));
+
+    rightStickEl.style.left = pxX + 'px';
+    rightStickEl.style.top = pxY + 'px';
     rightStickEl.style.width = padSize + 'px';
     rightStickEl.style.height = padSize + 'px';
     rightStickEl.style.opacity = p.opacity;
-    rightStickRingEl.style.width = rs.size + 'px';
-    rightStickRingEl.style.height = rs.size + 'px';
+    rightStickRingEl.style.width = effRsSize + 'px';
+    rightStickRingEl.style.height = effRsSize + 'px';
     rightStickKnobEl.style.width = knobSize + 'px';
     rightStickKnobEl.style.height = knobSize + 'px';
     rightStickEl.classList.toggle('editing', editMode);
@@ -1687,30 +2153,29 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (rightStickTouchId === null) updateRightStickKnob(0, 0, false);
   }
 
-
   function blockEventIfPlaying(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
     e.stopPropagation();
   }
 
-
   function updateLockRunPill() {
     if (!lockBannerEl) return;
     lockBannerEl.style.display = lockRunActive ? 'block' : 'none';
   }
-
 
   function handleRightStickTouchStart(e) {
     e.preventDefault();
     e.stopPropagation();
     if (openPopover) {
       openPopover = null;
+      slotFormMode = null;
       syncPopover();
     }
     if (editMode) {
       rightStickEditSelected = true;
       selectedBtnId = null;
+      editRenamingBtn = false;
       rightStickDragTouchId = e.changedTouches[0].identifier;
       refreshAllButtonVisuals();
       syncRightStickVisual();
@@ -1727,7 +2192,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     applyRightStickTouch(t);
   }
 
-
   function applyRightStickTouch(t) {
     if (!rightStickEl) return;
     var rs = activeProfile().rightStick;
@@ -1736,7 +2200,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var cy0 = rect.top + rect.height * 0.5;
     var dx = t.clientX - cx0;
     var dy = t.clientY - cy0;
-    var maxR = Math.max(22, rs.size * 0.38);
+    var maxR = Math.max(22, (rs.size * getPortraitScale()) * 0.38);
     var dist = Math.hypot(dx, dy);
     var clamped = Math.min(dist, maxR);
     var ang = Math.atan2(dy, dx);
@@ -1749,20 +2213,20 @@ cat << 'EOF' > app/src/main/assets/controller.js
     updateRightStickKnob(kx, ky, true);
   }
 
-
   function handleRightStickTouchMove(e) {
     e.preventDefault();
     e.stopPropagation();
     if (editMode) {
       if (rightStickDragTouchId === null) return;
       var rs = activeProfile().rightStick;
+      var vw = window.innerWidth || 800;
+      var vh = window.innerHeight || 400;
       for (var k = 0; k < e.changedTouches.length; k++) {
         var dt = e.changedTouches[k];
         if (dt.identifier === rightStickDragTouchId) {
-          rs.x = Math.max(8, Math.min(92, Number(((dt.clientX / window.innerWidth) * 100).toFixed(1))));
-          rs.y = Math.max(14, Math.min(90, Number(((dt.clientY / window.innerHeight) * 100).toFixed(1))));
-          rightStickEl.style.left = rs.x + '%';
-          rightStickEl.style.top = rs.y + '%';
+          rs.x = Math.max(8, Math.min(92, Number(((dt.clientX / vw) * 100).toFixed(1))));
+          rs.y = Math.max(12, Math.min(90, Number(((dt.clientY / vh) * 100).toFixed(1))));
+          syncRightStickVisual();
         }
       }
       return;
@@ -1776,7 +2240,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       }
     }
   }
-
 
   function handleRightStickTouchEnd(e) {
     e.preventDefault();
@@ -1805,7 +2268,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function handleSurfaceTouchStart(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
@@ -1815,14 +2277,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var p = activeProfile();
     var fixedAnc = getFixedStickAnchor();
 
-
     for (var i = 0; i < e.changedTouches.length; i++) {
       var t = e.changedTouches[i];
       var side = t.clientX < w * 0.46 ? 'left' : 'right';
       var originX = t.clientX;
       var originY = t.clientY;
       var role = 'pending';
-
 
       if (p.stickMode === 'fixed' && side === 'left' && leftStickTouchId === null) {
         var dAnc = Math.hypot(t.clientX - fixedAnc.x, t.clientY - fixedAnc.y);
@@ -1837,7 +2297,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
           }
         }
       }
-
 
       activeSurfaceTouches[t.identifier] = {
         id: t.identifier,
@@ -1854,7 +2313,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
         hoverLock: false
       };
 
-
       if (role === 'stick') {
         var fdx = t.clientX - originX;
         var fdy = t.clientY - originY;
@@ -1869,24 +2327,20 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function handleSurfaceTouchMove(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
     e.stopPropagation();
     var now = performance.now();
 
-
     for (var i = 0; i < e.changedTouches.length; i++) {
       var t = e.changedTouches[i];
       var st = activeSurfaceTouches[t.identifier];
       if (!st) continue;
 
-
       var moveDx = t.clientX - st.startX;
       var moveDy = t.clientY - st.startY;
       var moveDist = Math.hypot(moveDx, moveDy);
-
 
       if (st.role === 'pending') {
         if (st.side === 'left' && leftStickTouchId === null && moveDist > 8) {
@@ -1896,7 +2350,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
             lockRunActive = false;
             updateLockRunPill();
           }
-        } else if ((st.side === 'right' || leftStickTouchId !== null) && camTouchId === null && moveDist > 5) {
+        } else if ((st.side === 'right' || leftStickTouchId !== null) && camTouchId === null && moveDist > 4) {
           st.role = 'cam';
           camTouchId = t.identifier;
           st.lastX = t.clientX;
@@ -1908,7 +2362,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
         }
       }
 
-
       if (st.role === 'stick') {
         var totalDx = t.clientX - st.originX;
         var totalDy = t.clientY - st.originY;
@@ -1918,7 +2371,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
         var cx = Math.cos(ang) * clampedDist;
         var cy = Math.sin(ang) * clampedDist;
 
-
         var nx = cx / STICK_RADIUS;
         var ny = cy / STICK_RADIUS;
         if (Math.hypot(nx, ny) < 0.08) {
@@ -1927,8 +2379,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         }
         setLeftStick(nx, ny);
 
-
-        var dropY = Math.max(58, st.originY - 96);
+        var dropY = Math.max(getTopBarBottom() + 26, st.originY - 96);
         var distToLock = Math.hypot(t.clientX - st.originX, t.clientY - dropY);
         st.hoverLock = (distToLock < 42) || (totalDy < -74 && Math.abs(totalDx) < 52);
         updateStickUI(true, st.originX, st.originY, cx, cy, st.hoverLock);
@@ -1945,20 +2396,17 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function handleSurfaceTouchEnd(e) {
     if (editMode || cfgOpen || openPopover || !store.overlayVisible) return;
     e.preventDefault();
     e.stopPropagation();
     var now = performance.now();
 
-
     for (var i = 0; i < e.changedTouches.length; i++) {
       var t = e.changedTouches[i];
       var st = activeSurfaceTouches[t.identifier];
       if (!st) continue;
       delete activeSurfaceTouches[t.identifier];
-
 
       if (st.role === 'stick') {
         leftStickTouchId = null;
@@ -1986,24 +2434,31 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function applyButtonStyle(el, b) {
     var p = activeProfile();
     var act = ACTIONS[b.action] || { hint: '' };
-    var effSize = getEffectiveSize(b);
+    var vw = window.innerWidth || 800;
+    var vh = window.innerHeight || 400;
+    var scale = getPortraitScale();
+    var effSize = Math.max(32, Math.round(getEffectiveSize(b) * scale));
+    var effH = (b.style === 'trigger' || b.style === 'mini') ? Math.round(effSize * 0.68) : effSize;
     var activeInMode = isBtnActiveInMode(b);
     var isDrag = getEffectiveDragCam(b);
+    var topSafe = getTopBarBottom() + 4;
 
+    var pxX = Math.max(effSize * 0.5 + 4, Math.min(vw - effSize * 0.5 - 4, (b.x / 100) * vw));
+    var pxY = Math.max(topSafe + effH * 0.5, Math.min(vh - effH * 0.5 - 4, (b.y / 100) * vh));
 
-    el.style.left = b.x + '%';
-    el.style.top = b.y + '%';
+    el.style.left = pxX + 'px';
+    el.style.top = pxY + 'px';
     el.style.width = effSize + 'px';
-    el.style.height = (b.style === 'trigger' || b.style === 'mini') ? Math.round(effSize * 0.68) + 'px' : effSize + 'px';
+    el.style.height = effH + 'px';
     el.style.opacity = p.opacity;
     el.style.display = (!activeInMode && !editMode) ? 'none' : 'flex';
 
-
-    var fontSize = Math.max(9, Math.round(effSize * 0.21));
+    var fontSize = Math.max(8, Math.round(effSize * (b.label.length >= 6 ? 0.18 : 0.21)));
+    var hintLen = act.hint ? act.hint.length : 0;
+    var subSize = hintLen >= 7 ? 6 : (hintLen >= 5 ? 7 : 8);
     var badges = '';
     if (isDrag || b.toggleMode) {
       badges = '<span class="badges">' +
@@ -2014,8 +2469,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
     el.innerHTML =
       badges +
       '<span class="lbl" style="font-size:' + fontSize + 'px">' + escapeHtml(b.label) + '</span>' +
-      '<span class="sub">' + escapeHtml(act.hint) + '</span>';
-
+      '<span class="sub" style="font-size:' + subSize + 'px">' + escapeHtml(act.hint) + '</span>';
 
     el.className = 'sxc-btn st-' + b.style +
       (latchedButtons[b.id] ? ' latched' : '') +
@@ -2024,13 +2478,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
       (editMode && !activeInMode ? ' hidden-in-edit' : '');
   }
 
-
   function renderButtons() {
     if (!btnLayerEl) return;
     btnLayerEl.innerHTML = '';
     btnElements = {};
     var btns = activeProfile().buttons;
-
 
     for (var i = 0; i < btns.length; i++) {
       (function (b) {
@@ -2038,26 +2490,24 @@ cat << 'EOF' > app/src/main/assets/controller.js
         el.dataset.btnId = b.id;
         applyButtonStyle(el, b);
 
-
         var activeTouchIds = new Set();
         var dragTouchId = null;
         var camDragState = null;
-
 
         el.addEventListener('touchstart', function (e) {
           e.preventDefault();
           e.stopPropagation();
 
-
           if (openPopover) {
             openPopover = null;
+            slotFormMode = null;
             syncPopover();
           }
-
 
           if (editMode) {
             selectedBtnId = b.id;
             rightStickEditSelected = false;
+            editRenamingBtn = false;
             dragTouchId = e.changedTouches[0].identifier;
             refreshAllButtonVisuals();
             syncRightStickVisual();
@@ -2065,12 +2515,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
             return;
           }
 
-
           var firstTouch = e.changedTouches[0];
           for (var k = 0; k < e.changedTouches.length; k++) {
             activeTouchIds.add(e.changedTouches[k].identifier);
           }
-
 
           if (getEffectiveDragCam(b) && btnCamTouchId === null && firstTouch) {
             btnCamTouchId = firstTouch.identifier;
@@ -2081,7 +2529,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
               lastTime: performance.now()
             };
           }
-
 
           if (b.toggleMode) {
             if (latchedButtons[b.id]) {
@@ -2101,24 +2548,23 @@ cat << 'EOF' > app/src/main/assets/controller.js
           }
         }, { passive: false });
 
-
         el.addEventListener('touchmove', function (e) {
           e.preventDefault();
           e.stopPropagation();
           if (editMode) {
             if (dragTouchId === null) return;
+            var vw = window.innerWidth || 800;
+            var vh = window.innerHeight || 400;
             for (var k = 0; k < e.changedTouches.length; k++) {
               var t = e.changedTouches[k];
               if (t.identifier === dragTouchId) {
-                b.x = Math.max(3, Math.min(97, Number(((t.clientX / window.innerWidth) * 100).toFixed(1))));
-                b.y = Math.max(8, Math.min(95, Number(((t.clientY / window.innerHeight) * 100).toFixed(1))));
-                el.style.left = b.x + '%';
-                el.style.top = b.y + '%';
+                b.x = Math.max(3, Math.min(97, Number(((t.clientX / vw) * 100).toFixed(1))));
+                b.y = Math.max(6, Math.min(95, Number(((t.clientY / vh) * 100).toFixed(1))));
+                applyButtonStyle(el, b);
               }
             }
             return;
           }
-
 
           if (camDragState) {
             var now = performance.now();
@@ -2138,7 +2584,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
           }
         }, { passive: false });
 
-
         function endBtnTouch(e) {
           e.preventDefault();
           e.stopPropagation();
@@ -2152,7 +2597,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
             return;
           }
 
-
           for (var j = 0; j < e.changedTouches.length; j++) {
             var tid = e.changedTouches[j].identifier;
             activeTouchIds.delete(tid);
@@ -2165,7 +2609,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
             }
           }
 
-
           if (activeTouchIds.size === 0) {
             el.classList.remove('pressed');
             if (!b.toggleMode) {
@@ -2173,7 +2616,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
             }
           }
         }
-
 
         el.addEventListener('touchend', endBtnTouch, { passive: false });
         el.addEventListener('touchcancel', endBtnTouch, { passive: false });
@@ -2184,13 +2626,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
           }, { passive: false });
         });
 
-
         btnLayerEl.appendChild(el);
         btnElements[b.id] = el;
       })(btns[i]);
     }
   }
-
 
   function refreshAllButtonVisuals() {
     var btns = activeProfile().buttons;
@@ -2201,7 +2641,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   function getSelectedBtn() {
     var btns = activeProfile().buttons;
     for (var i = 0; i < btns.length; i++) {
@@ -2209,7 +2648,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
     return null;
   }
-
 
   function syncEditBar() {
     if (!editBarEl) return;
@@ -2223,7 +2661,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var meta = activeMeta();
     var modeLabel = meta.modeLabels[p.layoutMode] || p.layoutMode.toUpperCase();
 
-
     var nameSpan = editBarEl.querySelector('#sxc-edit-name');
     var selAction = editBarEl.querySelector('#sxc-edit-action');
     var visBtn = editBarEl.querySelector('#sxc-edit-vis');
@@ -2231,8 +2668,16 @@ cat << 'EOF' > app/src/main/assets/controller.js
     var dragBtn = editBarEl.querySelector('#sxc-edit-drag');
     var latchBtn = editBarEl.querySelector('#sxc-edit-latch');
     var renameBtn = editBarEl.querySelector('#sxc-edit-rename');
+    var renameWrap = editBarEl.querySelector('#sxc-edit-renwrap');
+    var renameInput = editBarEl.querySelector('#sxc-edit-renin');
     var delBtn = editBarEl.querySelector('#sxc-edit-del');
 
+    if (renameWrap) {
+      renameWrap.style.display = (editRenamingBtn && b) ? 'inline-flex' : 'none';
+      if (editRenamingBtn && b && renameInput && document.activeElement !== renameInput) {
+        renameInput.value = b.label;
+      }
+    }
 
     if (rightStickEditSelected) {
       var rs = p.rightStick || getDefaultRightStick(store.activeProfile);
@@ -2249,7 +2694,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       latchBtn.classList.remove('on');
       modeVisBtn.classList.remove('on');
     } else if (!b) {
-      nameSpan.textContent = meta.short + ' · Tap/drag button or R-STICK';
+      nameSpan.textContent = meta.short + ' · Tap/drag btn or R-STICK';
       selAction.disabled = true;
       visBtn.disabled = true;
       modeVisBtn.disabled = true;
@@ -2266,7 +2711,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
       var effDrag = getEffectiveDragCam(b);
       nameSpan.textContent = b.label + ' (' + effSz + 'px)';
       selAction.disabled = false;
-      selAction.value = b.action;
+      selAction.value = ACTIONS[b.action] ? b.action : 'btn:0';
       visBtn.disabled = false;
       visBtn.textContent = b.visible ? 'Hide' : 'Show';
       modeVisBtn.disabled = false;
@@ -2281,19 +2726,31 @@ cat << 'EOF' > app/src/main/assets/controller.js
       renameBtn.disabled = false;
       delBtn.disabled = false;
     }
+    syncLayoutMetrics();
   }
-
 
   function syncCfgValues() {
     if (!cfgPanelEl) return;
     var p = activeProfile();
     var meta = activeMeta();
     var titleEl = cfgPanelEl.querySelector('#sxc-cfg-title');
-    if (titleEl) titleEl.textContent = VERSION + ' · ' + meta.name;
+    if (titleEl) titleEl.textContent = VERSION + ' · ' + meta.name + (meta.isCustom ? ' [Custom]' : '');
+    var slotInfo = cfgPanelEl.querySelector('#sxc-cfg-slotinfo');
+    if (slotInfo) {
+      var count = store.customSlotOrder ? store.customSlotOrder.length : 0;
+      slotInfo.textContent = meta.isCustom
+        ? ('Active Slot: ' + meta.name + ' (' + count + ' saved)')
+        : ('Built-in Profile · ' + count + ' custom slot' + (count === 1 ? '' : 's'));
+    }
     cfgPanelEl.querySelector('#sxc-in-sens').value = p.camSens;
     cfgPanelEl.querySelector('#sxc-v-sens').textContent = p.camSens.toFixed(2);
     cfgPanelEl.querySelector('#sxc-in-lift').value = p.camDeadzoneLift;
     cfgPanelEl.querySelector('#sxc-v-lift').textContent = p.camDeadzoneLift.toFixed(2);
+    var smVal = (typeof p.camSmooth === 'number') ? p.camSmooth : 0.40;
+    var smEl = cfgPanelEl.querySelector('#sxc-in-smooth');
+    var smTxt = cfgPanelEl.querySelector('#sxc-v-smooth');
+    if (smEl) smEl.value = smVal;
+    if (smTxt) smTxt.textContent = smVal.toFixed(2);
     cfgPanelEl.querySelector('#sxc-in-op').value = p.opacity;
     cfgPanelEl.querySelector('#sxc-v-op').textContent = Math.round(p.opacity * 100) + '%';
     cfgPanelEl.querySelector('#sxc-in-curve').value = p.camCurve;
@@ -2309,6 +2766,28 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (rsVal) rsVal.textContent = rs.sens.toFixed(2);
   }
 
+  function stopInputLeak(el) {
+    if (!el) return;
+    ['touchstart', 'touchmove', 'touchend', 'mousedown', 'click', 'keydown', 'keyup', 'keypress'].forEach(function (evName) {
+      el.addEventListener(evName, function (ev) {
+        ev.stopPropagation();
+      }, { passive: false });
+    });
+  }
+
+  function openNewSlotPopover() {
+    openPopover = 'profile';
+    slotFormMode = 'create';
+    slotDeleteConfirmId = null;
+    editMode = false;
+    cfgOpen = false;
+    releaseAllInputs();
+    syncOverlayVisibility();
+    setTimeout(function () {
+      var inp = popMenuEl && popMenuEl.querySelector('#sxc-slot-name-in');
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    }, 60);
+  }
 
   function syncPopover() {
     if (!popMenuEl) return;
@@ -2331,14 +2810,78 @@ cat << 'EOF' > app/src/main/assets/controller.js
         });
       }
     } else if (openPopover === 'profile') {
-      var html = '<div class="pop-title">Controller Profile</div>';
+      var html = '<div class="pop-title">Built-in Profiles</div>';
       for (var j = 0; j < PROFILE_ORDER.length; j++) {
         var pid = PROFILE_ORDER[j];
         var m = PROFILE_META[pid];
         var isCur = store.activeProfile === pid;
         html += '<button data-prof="' + pid + '" class="' + (isCur ? 'cur' : '') + '"><span>' + escapeHtml(m.short) + ' · ' + escapeHtml(m.name) + '</span><span>' + (isCur ? 'ON' : '') + '</span></button>';
       }
+
+      html += '<div class="pop-sep"></div>';
+      var order = store.customSlotOrder || [];
+      html += '<div class="pop-title">Custom HUD Slots (' + order.length + ')</div>';
+      if (order.length === 0) {
+        html += '<div class="pop-empty">No custom slots saved yet. Tap "+ New Custom Slot" below.</div>';
+      } else {
+        for (var s = 0; s < order.length; s++) {
+          var sid = order[s];
+          var slot = store.customSlots[sid];
+          if (!slot) continue;
+          var sCur = store.activeProfile === sid;
+          html += '<button data-prof="' + escapeHtml(sid) + '" class="custom-tag' + (sCur ? ' cur' : '') + '"><span>' + escapeHtml(slot.name) + '</span><span>' + (sCur ? 'ON' : '') + '</span></button>';
+        }
+      }
+
+      var curIsCustom = isCustomSlotId(store.activeProfile);
+      html += '<div class="slot-actions">';
+      html += '<button id="sxc-slot-new-btn" style="background:#0f766e;border-color:#2dd4bf;">+ New Custom Slot</button>';
+      if (curIsCustom) {
+        html += '<button id="sxc-slot-save-btn" style="background:#14532d;border-color:#22c55e;">Save</button>';
+      }
+      html += '</div>';
+
+      if (curIsCustom) {
+        var delArmed = (slotDeleteConfirmId === store.activeProfile);
+        html += '<div class="slot-actions">';
+        html += '<button id="sxc-slot-ren-btn">Rename</button>';
+        html += '<button id="sxc-slot-dup-btn">Copy</button>';
+        html += '<button id="sxc-slot-del-btn" style="background:' + (delArmed ? '#dc2626' : '#7f1d1d') + ';border-color:#f87171;">' + (delArmed ? 'Confirm?' : 'Delete') + '</button>';
+        html += '</div>';
+      }
+
+      if (slotFormMode === 'create') {
+        html +=
+          '<div class="slot-form">' +
+            '<div class="pop-title" style="padding:0;">Create &amp; Save Custom Slot</div>' +
+            '<input id="sxc-slot-name-in" type="text" maxlength="24" placeholder="Slot name (e.g. Elden Ring)" />' +
+            '<select id="sxc-slot-tpl">' +
+              '<option value="__current__">Copy Current HUD (' + escapeHtml(activeMeta().short) + ')</option>' +
+              '<option value="wwm">Start from Where Winds Meet</option>' +
+              '<option value="sb">Start from Skull and Bones</option>' +
+              '<option value="sandrock">Start from Sandrock</option>' +
+              '<option value="common">Start from Universal Pad</option>' +
+              '<option value="blank">Minimal Starter (Clean Slate)</option>' +
+            '</select>' +
+            '<div class="slot-actions">' +
+              '<button id="sxc-slot-create-ok" style="background:#15803d;border-color:#4ade80;">Create &amp; Save</button>' +
+              '<button id="sxc-slot-form-cancel">Cancel</button>' +
+            '</div>' +
+          '</div>';
+      } else if (slotFormMode === 'rename' && curIsCustom) {
+        html +=
+          '<div class="slot-form">' +
+            '<div class="pop-title" style="padding:0;">Rename Slot</div>' +
+            '<input id="sxc-slot-ren-in" type="text" maxlength="24" value="' + escapeHtml(store.customSlots[store.activeProfile].name) + '" />' +
+            '<div class="slot-actions">' +
+              '<button id="sxc-slot-ren-ok" style="background:#0369a1;border-color:#38bdf8;">Save Name</button>' +
+              '<button id="sxc-slot-form-cancel">Cancel</button>' +
+            '</div>' +
+          '</div>';
+      }
+
       popMenuEl.innerHTML = html;
+
       var gBtns = popMenuEl.querySelectorAll('button[data-prof]');
       for (var k = 0; k < gBtns.length; k++) {
         gBtns[k].addEventListener('click', function (ev) {
@@ -2347,18 +2890,158 @@ cat << 'EOF' > app/src/main/assets/controller.js
           store.activeProfile = nextPid;
           selectedBtnId = null;
           rightStickEditSelected = false;
+          editRenamingBtn = false;
+          slotFormMode = null;
+          slotDeleteConfirmId = null;
           openPopover = null;
           releaseAllInputs();
           saveStore();
           renderButtons();
           syncCfgValues();
           syncOverlayVisibility();
+          showToast('Loaded: ' + activeMeta().name);
+        });
+      }
+
+      var newBtn = popMenuEl.querySelector('#sxc-slot-new-btn');
+      if (newBtn) {
+        newBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          slotFormMode = (slotFormMode === 'create') ? null : 'create';
+          slotDeleteConfirmId = null;
+          syncPopover();
+          var inp = popMenuEl.querySelector('#sxc-slot-name-in');
+          if (inp && typeof inp.focus === 'function') inp.focus();
+        });
+      }
+
+      var saveBtn = popMenuEl.querySelector('#sxc-slot-save-btn');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          saveStore();
+          showToast('Saved slot: ' + activeMeta().name);
+        });
+      }
+
+      var renBtn = popMenuEl.querySelector('#sxc-slot-ren-btn');
+      if (renBtn) {
+        renBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          slotFormMode = (slotFormMode === 'rename') ? null : 'rename';
+          slotDeleteConfirmId = null;
+          syncPopover();
+          var inp = popMenuEl.querySelector('#sxc-slot-ren-in');
+          if (inp && typeof inp.focus === 'function') inp.focus();
+        });
+      }
+
+      var dupBtn = popMenuEl.querySelector('#sxc-slot-dup-btn');
+      if (dupBtn) {
+        dupBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var cur = store.customSlots[store.activeProfile];
+          if (!cur) return;
+          var created = createCustomSlot((cur.name + ' Copy').slice(0, 24), '__current__');
+          slotFormMode = null;
+          slotDeleteConfirmId = null;
+          renderButtons();
+          syncCfgValues();
+          syncOverlayVisibility();
+          showToast('Copied to: ' + created.name);
+        });
+      }
+
+      var delBtn = popMenuEl.querySelector('#sxc-slot-del-btn');
+      if (delBtn) {
+        delBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var sidDel = store.activeProfile;
+          if (!isCustomSlotId(sidDel)) return;
+          if (slotDeleteConfirmId !== sidDel) {
+            slotDeleteConfirmId = sidDel;
+            if (slotDeleteConfirmTimer) clearTimeout(slotDeleteConfirmTimer);
+            slotDeleteConfirmTimer = setTimeout(function () {
+              slotDeleteConfirmId = null;
+              if (openPopover === 'profile') syncPopover();
+            }, 3500);
+            syncPopover();
+            return;
+          }
+          var deletedName = store.customSlots[sidDel].name;
+          delete store.customSlots[sidDel];
+          var dIdx = store.customSlotOrder.indexOf(sidDel);
+          if (dIdx !== -1) store.customSlotOrder.splice(dIdx, 1);
+          store.activeProfile = 'wwm';
+          slotDeleteConfirmId = null;
+          slotFormMode = null;
+          selectedBtnId = null;
+          rightStickEditSelected = false;
+          releaseAllInputs();
+          saveStore();
+          renderButtons();
+          syncCfgValues();
+          syncOverlayVisibility();
+          showToast('Deleted: ' + deletedName);
+        });
+      }
+
+      var createOk = popMenuEl.querySelector('#sxc-slot-create-ok');
+      var nameIn = popMenuEl.querySelector('#sxc-slot-name-in');
+      var tplSel = popMenuEl.querySelector('#sxc-slot-tpl');
+      stopInputLeak(nameIn);
+      stopInputLeak(tplSel);
+      if (createOk) {
+        createOk.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var sName = nameIn ? nameIn.value : '';
+          var tpl = tplSel ? tplSel.value : '__current__';
+          var created = createCustomSlot(sName, tpl);
+          slotFormMode = null;
+          openPopover = null;
+          selectedBtnId = null;
+          rightStickEditSelected = false;
+          releaseAllInputs();
+          renderButtons();
+          syncCfgValues();
+          syncOverlayVisibility();
+          showToast('Saved slot: ' + created.name);
+        });
+      }
+
+      var renOk = popMenuEl.querySelector('#sxc-slot-ren-ok');
+      var renIn = popMenuEl.querySelector('#sxc-slot-ren-in');
+      stopInputLeak(renIn);
+      if (renOk) {
+        renOk.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var curSlot = store.customSlots[store.activeProfile];
+          if (!curSlot) return;
+          var nextN = renIn ? renIn.value.trim().slice(0, 24) : '';
+          if (nextN) {
+            curSlot.name = nextN;
+            curSlot.short = makeSlotShort(nextN);
+            saveStore();
+            slotFormMode = null;
+            syncCfgValues();
+            syncOverlayVisibility();
+            showToast('Renamed: ' + nextN);
+          }
+        });
+      }
+
+      var cancelBtn = popMenuEl.querySelector('#sxc-slot-form-cancel');
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          slotFormMode = null;
+          syncPopover();
         });
       }
     }
     popMenuEl.style.display = 'flex';
+    syncLayoutMetrics();
   }
-
 
   function syncOverlayVisibility() {
     if (!rootEl) return;
@@ -2372,7 +3055,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
     surfaceEl.style.display = (showPad && !editMode && !cfgOpen && !openPopover) ? 'block' : 'none';
     btnLayerEl.style.display = showPad ? 'block' : 'none';
 
-
     var plat = detectPlatform();
     var platBtn = topBarEl.querySelector('#sxc-btn-plat');
     if (platBtn) {
@@ -2380,12 +3062,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
       platBtn.classList.toggle('gfn', plat === 'gfn');
     }
 
-
     var meta = activeMeta();
     var p = activeProfile();
     var profBtn = topBarEl.querySelector('#sxc-btn-prof');
     if (profBtn) profBtn.textContent = meta.short;
-
 
     var modeBtn = topBarEl.querySelector('#sxc-btn-mode');
     if (modeBtn) {
@@ -2396,7 +3076,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       modeBtn.style.borderColor = isHot ? '#f87171' : '#38bdf8';
       modeBtn.style.color = '#fff';
     }
-
 
     var rsBtn = topBarEl.querySelector('#sxc-btn-rstick');
     var toggleBtn = topBarEl.querySelector('#sxc-btn-toggle');
@@ -2415,13 +3094,19 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (cfgBtn) cfgBtn.classList.toggle('active', cfgOpen);
     if (cfgPanelEl) cfgPanelEl.style.display = cfgOpen ? 'flex' : 'none';
 
-
+    syncLayoutMetrics();
     syncRightStickVisual();
     syncEditBar();
     syncPopover();
     if (leftStickTouchId === null) updateStickUI(false);
   }
 
+  function handleViewportResize() {
+    syncLayoutMetrics();
+    refreshAllButtonVisuals();
+    syncRightStickVisual();
+    if (leftStickTouchId === null) updateStickUI(false);
+  }
 
   function mountUI() {
     var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
@@ -2430,17 +3115,14 @@ cat << 'EOF' > app/src/main/assets/controller.js
     if (!host) return;
     injectStyles();
 
-
     if (rootEl) {
       if (rootEl.parentNode !== host) host.appendChild(rootEl);
       syncOverlayVisibility();
       return;
     }
 
-
     rootEl = document.createElement('div');
     rootEl.id = 'sxc-root';
-
 
     surfaceEl = document.createElement('div');
     surfaceEl.id = 'sxc-surface';
@@ -2453,14 +3135,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
     });
     rootEl.appendChild(surfaceEl);
 
-
     stickRingEl = document.createElement('div');
     stickRingEl.id = 'sxc-stick-ring';
     stickKnobEl = document.createElement('div');
     stickKnobEl.id = 'sxc-stick-knob';
     stickRingEl.appendChild(stickKnobEl);
     rootEl.appendChild(stickRingEl);
-
 
     rightStickEl = document.createElement('div');
     rightStickEl.id = 'sxc-rstick-zone';
@@ -2487,12 +3167,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
     });
     rootEl.appendChild(rightStickEl);
 
-
     lockDropEl = document.createElement('div');
     lockDropEl.id = 'sxc-lock-drop';
     lockDropEl.textContent = 'LOCK RUN';
     rootEl.appendChild(lockDropEl);
-
 
     lockBannerEl = document.createElement('div');
     lockBannerEl.id = 'sxc-lock-banner';
@@ -2506,11 +3184,9 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }, { passive: false });
     rootEl.appendChild(lockBannerEl);
 
-
     btnLayerEl = document.createElement('div');
     btnLayerEl.id = 'sxc-buttons';
     rootEl.appendChild(btnLayerEl);
-
 
     topBarEl = document.createElement('div');
     topBarEl.id = 'sxc-topbar';
@@ -2524,31 +3200,34 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '<button id="sxc-btn-cfg">CFG</button>';
     rootEl.appendChild(topBarEl);
 
-
     popMenuEl = document.createElement('div');
     popMenuEl.id = 'sxc-popover';
     rootEl.appendChild(popMenuEl);
 
+    toastEl = document.createElement('div');
+    toastEl.id = 'sxc-toast';
+    rootEl.appendChild(toastEl);
 
     topBarEl.querySelector('#sxc-btn-plat').addEventListener('click', function (e) {
       e.stopPropagation();
       openPopover = (openPopover === 'platform') ? null : 'platform';
+      slotFormMode = null;
       cfgOpen = false;
       editMode = false;
       releaseAllInputs();
       syncOverlayVisibility();
     });
-
 
     topBarEl.querySelector('#sxc-btn-prof').addEventListener('click', function (e) {
       e.stopPropagation();
       openPopover = (openPopover === 'profile') ? null : 'profile';
+      slotFormMode = null;
+      slotDeleteConfirmId = null;
       cfgOpen = false;
       editMode = false;
       releaseAllInputs();
       syncOverlayVisibility();
     });
-
 
     topBarEl.querySelector('#sxc-btn-mode').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -2558,18 +3237,19 @@ cat << 'EOF' > app/src/main/assets/controller.js
       p.layoutMode = meta.modes[(idx + 1) % meta.modes.length];
       if (!store.overlayVisible) store.overlayVisible = true;
       openPopover = null;
+      slotFormMode = null;
       releaseAllInputs();
       saveStore();
       refreshAllButtonVisuals();
       syncOverlayVisibility();
     });
 
-
     topBarEl.querySelector('#sxc-btn-rstick').addEventListener('click', function (e) {
       e.stopPropagation();
       var p = activeProfile();
       if (!p.rightStick) p.rightStick = getDefaultRightStick(store.activeProfile);
       openPopover = null;
+      slotFormMode = null;
       if (!store.overlayVisible) {
         store.overlayVisible = true;
         p.rightStick.enabled = true;
@@ -2581,7 +3261,7 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && camReleaseHoldUntil <= performance.now()) {
+        if (camTouchId === null && btnCamTouchId === null && camCoastUntil <= performance.now()) {
           setRightStick(0, 0);
         }
       }
@@ -2590,11 +3270,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncOverlayVisibility();
     });
 
-
     topBarEl.querySelector('#sxc-btn-toggle').addEventListener('click', function (e) {
       e.stopPropagation();
       store.overlayVisible = !store.overlayVisible;
       openPopover = null;
+      slotFormMode = null;
       if (!store.overlayVisible) {
         editMode = false;
         cfgOpen = false;
@@ -2604,56 +3284,72 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncOverlayVisibility();
     });
 
-
     topBarEl.querySelector('#sxc-btn-edit').addEventListener('click', function (e) {
       e.stopPropagation();
       if (!store.overlayVisible) store.overlayVisible = true;
       editMode = !editMode;
-      if (!editMode) rightStickEditSelected = false;
+      if (!editMode) {
+        rightStickEditSelected = false;
+        editRenamingBtn = false;
+      }
       cfgOpen = false;
       openPopover = null;
+      slotFormMode = null;
       releaseAllInputs();
       refreshAllButtonVisuals();
       syncOverlayVisibility();
     });
 
-
     topBarEl.querySelector('#sxc-btn-cfg').addEventListener('click', function (e) {
       e.stopPropagation();
       cfgOpen = !cfgOpen;
       editMode = false;
+      editRenamingBtn = false;
       openPopover = null;
+      slotFormMode = null;
       releaseAllInputs();
       syncCfgValues();
       refreshAllButtonVisuals();
       syncOverlayVisibility();
     });
 
-
+    // Build grouped combo dropdown options
     editBarEl = document.createElement('div');
     editBarEl.id = 'sxc-editbar';
     var optsHtml = '';
-    for (var ak in ACTIONS) {
-      if (Object.prototype.hasOwnProperty.call(ACTIONS, ak)) {
-        optsHtml += '<option value="' + ak + '">' + escapeHtml(ACTIONS[ak].name) + '</option>';
+    for (var gi = 0; gi < ACTION_GROUPS.length; gi++) {
+      var grp = ACTION_GROUPS[gi];
+      optsHtml += '<optgroup label="' + escapeHtml(grp.label) + '">';
+      for (var ok = 0; ok < grp.keys.length; ok++) {
+        var ak = grp.keys[ok];
+        if (ACTIONS[ak]) {
+          optsHtml += '<option value="' + escapeHtml(ak) + '">' + escapeHtml(ACTIONS[ak].name) + '</option>';
+        }
       }
+      optsHtml += '</optgroup>';
     }
     editBarEl.innerHTML =
-      '<span id="sxc-edit-name" style="font-weight:800;color:#7dd3fc;">Tap & drag button</span>' +
+      '<span id="sxc-edit-name" style="font-weight:800;color:#7dd3fc;">Tap &amp; drag button</span>' +
       '<button id="sxc-sz-minus">Size -</button>' +
       '<button id="sxc-sz-plus">Size +</button>' +
       '<select id="sxc-edit-action">' + optsHtml + '</select>' +
       '<button id="sxc-edit-rename">Rename</button>' +
+      '<span id="sxc-edit-renwrap" style="display:none;align-items:center;gap:3px;">' +
+        '<input id="sxc-edit-renin" type="text" maxlength="10" placeholder="Label" />' +
+        '<button id="sxc-edit-renok" style="background:#0369a1;border-color:#38bdf8;">OK</button>' +
+      '</span>' +
       '<button id="sxc-edit-drag">DragCam: OFF</button>' +
       '<button id="sxc-edit-latch">Mode: Hold</button>' +
       '<button id="sxc-edit-modevis">Mode: ON</button>' +
       '<button id="sxc-edit-vis">Hide</button>' +
       '<button id="sxc-edit-add" style="background:#0f766e;border-color:#2dd4bf;">+ Btn</button>' +
       '<button id="sxc-edit-del" style="background:#991b1b;border-color:#f87171;">Del Btn</button>' +
-      '<button id="sxc-edit-reset" style="background:#7f1d1d;border-color:#ef4444;">Reset All</button>' +
+      '<button id="sxc-edit-saveslot" style="background:#b45309;border-color:#fbbf24;">+ Slot</button>' +
+      '<button id="sxc-edit-reset" style="background:#7f1d1d;border-color:#ef4444;">Reset</button>' +
       '<button id="sxc-edit-done" style="background:#14532d;border-color:#22c55e;">Save</button>';
     rootEl.appendChild(editBarEl);
 
+    stopInputLeak(editBarEl.querySelector('#sxc-edit-renin'));
 
     editBarEl.querySelector('#sxc-sz-minus').addEventListener('click', function () {
       if (rightStickEditSelected) {
@@ -2673,7 +3369,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncEditBar();
     });
 
-
     editBarEl.querySelector('#sxc-sz-plus').addEventListener('click', function () {
       if (rightStickEditSelected) {
         var rs = activeProfile().rightStick;
@@ -2692,7 +3387,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncEditBar();
     });
 
-
     editBarEl.querySelector('#sxc-edit-action').addEventListener('change', function (e) {
       var b = getSelectedBtn();
       if (!b) return;
@@ -2702,22 +3396,33 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncEditBar();
     });
 
-
     editBarEl.querySelector('#sxc-edit-rename').addEventListener('click', function () {
       var b = getSelectedBtn();
       if (!b) return;
-      var next = window.prompt('Rename button label (1-8 chars):', b.label);
-      if (next !== null) {
-        var trimmed = next.trim();
-        if (trimmed.length > 0) {
-          b.label = trimmed.slice(0, 10);
-          saveStore();
-          refreshAllButtonVisuals();
-          syncEditBar();
+      editRenamingBtn = !editRenamingBtn;
+      syncEditBar();
+      if (editRenamingBtn) {
+        var ri = editBarEl.querySelector('#sxc-edit-renin');
+        if (ri) {
+          ri.value = b.label;
+          if (typeof ri.focus === 'function') ri.focus();
         }
       }
     });
 
+    editBarEl.querySelector('#sxc-edit-renok').addEventListener('click', function () {
+      var b = getSelectedBtn();
+      var ri = editBarEl.querySelector('#sxc-edit-renin');
+      if (!b || !ri) return;
+      var trimmed = ri.value.trim();
+      if (trimmed.length > 0) {
+        b.label = trimmed.slice(0, 10);
+        saveStore();
+        refreshAllButtonVisuals();
+      }
+      editRenamingBtn = false;
+      syncEditBar();
+    });
 
     editBarEl.querySelector('#sxc-edit-drag').addEventListener('click', function () {
       var b = getSelectedBtn();
@@ -2730,7 +3435,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncEditBar();
     });
 
-
     editBarEl.querySelector('#sxc-edit-latch').addEventListener('click', function () {
       var b = getSelectedBtn();
       if (!b) return;
@@ -2739,7 +3443,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       refreshAllButtonVisuals();
       syncEditBar();
     });
-
 
     editBarEl.querySelector('#sxc-edit-modevis').addEventListener('click', function () {
       var b = getSelectedBtn();
@@ -2752,7 +3455,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       refreshAllButtonVisuals();
       syncEditBar();
     });
-
 
     editBarEl.querySelector('#sxc-edit-vis').addEventListener('click', function () {
       if (rightStickEditSelected) {
@@ -2771,7 +3473,6 @@ cat << 'EOF' > app/src/main/assets/controller.js
       syncEditBar();
     });
 
-
     editBarEl.querySelector('#sxc-edit-add').addEventListener('click', function () {
       var p = activeProfile();
       var meta = activeMeta();
@@ -2780,12 +3481,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
       p.buttons.push(nb);
       selectedBtnId = newId;
       rightStickEditSelected = false;
+      editRenamingBtn = false;
       saveStore();
       renderButtons();
       syncRightStickVisual();
       syncEditBar();
     });
-
 
     editBarEl.querySelector('#sxc-edit-del').addEventListener('click', function () {
       var p = activeProfile();
@@ -2797,32 +3498,56 @@ cat << 'EOF' > app/src/main/assets/controller.js
         }
       }
       selectedBtnId = null;
+      editRenamingBtn = false;
       saveStore();
       renderButtons();
       syncEditBar();
     });
 
+    editBarEl.querySelector('#sxc-edit-saveslot').addEventListener('click', function () {
+      saveStore();
+      openNewSlotPopover();
+    });
 
     editBarEl.querySelector('#sxc-edit-reset').addEventListener('click', function () {
       var pid = store.activeProfile;
-      store.profiles[pid] = getDefaultProfile(pid);
+      if (isCustomSlotId(pid)) {
+        var slot = store.customSlots[pid];
+        var base = getDefaultProfile(slot.baseProfile || 'common');
+        slot.buttons = base.buttons;
+        slot.rightStick = base.rightStick;
+        slot.camSens = base.camSens;
+        slot.camDeadzoneLift = base.camDeadzoneLift;
+        slot.camSmooth = base.camSmooth;
+        slot.camCurve = base.camCurve;
+        slot.stickMode = base.stickMode;
+        slot.invertY = base.invertY;
+        slot.directTap = base.directTap;
+        slot.opacity = base.opacity;
+        slot.layoutMode = slot.defaultMode;
+        showToast('Reset slot: ' + slot.name);
+      } else {
+        store.profiles[pid] = getDefaultProfile(pid);
+        showToast('Reset profile: ' + activeMeta().short);
+      }
       selectedBtnId = null;
       rightStickEditSelected = false;
+      editRenamingBtn = false;
       saveStore();
       renderButtons();
       syncCfgValues();
       syncOverlayVisibility();
     });
 
-
     editBarEl.querySelector('#sxc-edit-done').addEventListener('click', function () {
       editMode = false;
       rightStickEditSelected = false;
+      editRenamingBtn = false;
       saveStore();
       refreshAllButtonVisuals();
       syncOverlayVisibility();
+      showToast('Saved HUD: ' + activeMeta().name);
     });
-
 
     cfgPanelEl = document.createElement('div');
     cfgPanelEl.id = 'sxc-cfg';
@@ -2830,13 +3555,25 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '<div id="sxc-cfg-title" style="font-weight:800;color:#f5d77f;font-size:13px;">SwipeXCloud ' + VERSION + '</div>' +
       '<div class="row"><span>Camera Sens (<b id="sxc-v-sens">1.45</b>)</span><input id="sxc-in-sens" type="range" min="0.4" max="3.0" step="0.05" value="1.45"></div>' +
       '<div class="row"><span>Deadzone Lift (<b id="sxc-v-lift">0.14</b>)</span><input id="sxc-in-lift" type="range" min="0.0" max="0.35" step="0.02" value="0.14"></div>' +
+      '<div class="row"><span>Cam Smoothing (<b id="sxc-v-smooth">0.40</b>)</span><input id="sxc-in-smooth" type="range" min="0.0" max="0.85" step="0.05" value="0.40"></div>' +
       '<div class="row"><span>Opacity (<b id="sxc-v-op">88%</b>)</span><input id="sxc-in-op" type="range" min="0.25" max="1.0" step="0.05" value="0.88"></div>' +
-      '<div class="row"><span>Camera Curve</span><select id="sxc-in-curve"><option value="smooth">Smooth (Exp)</option><option value="linear">Linear / Snappy</option></select></div>' +
+      '<div class="row"><span>Camera Curve</span><select id="sxc-in-curve">' +
+        '<option value="smooth">Natural Precision</option>' +
+        '<option value="dynamic">Dynamic Flick</option>' +
+        '<option value="linear">Linear / Raw</option>' +
+      '</select></div>' +
       '<div class="row"><span>Left Stick Mode</span><select id="sxc-in-stick"><option value="floating">Floating Stick</option><option value="fixed">Fixed Bottom-Left</option></select></div>' +
       '<div class="row"><label><input id="sxc-in-rstick" type="checkbox"> Right Camera Joystick (R-Stick)</label></div>' +
       '<div class="row"><span>R-Stick Sens (<b id="sxc-v-rsens">1.00</b>)</span><input id="sxc-in-rsens" type="range" min="0.4" max="2.0" step="0.05" value="1.0"></div>' +
       '<div class="row"><label><input id="sxc-in-inv" type="checkbox"> Invert Camera Y</label></div>' +
       '<div class="row"><label><input id="sxc-in-tap" type="checkbox"> Direct Screen-Tap Pass-Through</label></div>' +
+      '<div class="cfg-sec">Custom HUD Slots</div>' +
+      '<div id="sxc-cfg-slotinfo" style="font-size:11px;color:#cbd5e1;"></div>' +
+      '<div class="btn-row">' +
+        '<button id="sxc-cfg-newslot" style="background:#b45309;border-color:#fbbf24;">+ Save As Slot</button>' +
+        '<button id="sxc-cfg-slots" style="background:#0369a1;border-color:#38bdf8;">Manage Slots</button>' +
+      '</div>' +
+      '<div class="cfg-sec">Platform &amp; Actions</div>' +
       '<div class="btn-row">' +
         '<button id="sxc-cfg-xcloud" style="background:#065f46;border-color:#10b981;">Xbox Cloud</button>' +
         '<button id="sxc-cfg-gfn" style="background:#3f6212;border-color:#84cc16;">GeForce NOW</button>' +
@@ -2848,14 +3585,12 @@ cat << 'EOF' > app/src/main/assets/controller.js
       '</div>';
     rootEl.appendChild(cfgPanelEl);
 
-
     cfgPanelEl.querySelector('#sxc-in-sens').addEventListener('input', function (e) {
       var p = activeProfile();
       p.camSens = parseFloat(e.target.value);
       cfgPanelEl.querySelector('#sxc-v-sens').textContent = p.camSens.toFixed(2);
       saveStore();
     });
-
 
     cfgPanelEl.querySelector('#sxc-in-lift').addEventListener('input', function (e) {
       var p = activeProfile();
@@ -2864,21 +3599,26 @@ cat << 'EOF' > app/src/main/assets/controller.js
       saveStore();
     });
 
+    cfgPanelEl.querySelector('#sxc-in-smooth').addEventListener('input', function (e) {
+      var p = activeProfile();
+      p.camSmooth = parseFloat(e.target.value);
+      cfgPanelEl.querySelector('#sxc-v-smooth').textContent = p.camSmooth.toFixed(2);
+      saveStore();
+    });
 
     cfgPanelEl.querySelector('#sxc-in-op').addEventListener('input', function (e) {
       var p = activeProfile();
       p.opacity = parseFloat(e.target.value);
       cfgPanelEl.querySelector('#sxc-v-op').textContent = Math.round(p.opacity * 100) + '%';
       refreshAllButtonVisuals();
+      syncRightStickVisual();
       saveStore();
     });
-
 
     cfgPanelEl.querySelector('#sxc-in-curve').addEventListener('change', function (e) {
       activeProfile().camCurve = e.target.value;
       saveStore();
     });
-
 
     cfgPanelEl.querySelector('#sxc-in-stick').addEventListener('change', function (e) {
       activeProfile().stickMode = e.target.value;
@@ -2886,12 +3626,10 @@ cat << 'EOF' > app/src/main/assets/controller.js
       updateStickUI(false);
     });
 
-
     cfgPanelEl.querySelector('#sxc-in-inv').addEventListener('change', function (e) {
       activeProfile().invertY = e.target.checked;
       saveStore();
     });
-
 
     cfgPanelEl.querySelector('#sxc-in-rstick').addEventListener('change', function (e) {
       var p = activeProfile();
@@ -2902,14 +3640,13 @@ cat << 'EOF' > app/src/main/assets/controller.js
         rightStickVecX = 0;
         rightStickVecY = 0;
         updateRightStickKnob(0, 0, false);
-        if (camTouchId === null && btnCamTouchId === null && camReleaseHoldUntil <= performance.now()) {
+        if (camTouchId === null && btnCamTouchId === null && camCoastUntil <= performance.now()) {
           setRightStick(0, 0);
         }
       }
       saveStore();
       syncOverlayVisibility();
     });
-
 
     cfgPanelEl.querySelector('#sxc-in-rsens').addEventListener('input', function (e) {
       var p = activeProfile();
@@ -2919,46 +3656,51 @@ cat << 'EOF' > app/src/main/assets/controller.js
       saveStore();
     });
 
-
     cfgPanelEl.querySelector('#sxc-in-tap').addEventListener('change', function (e) {
       activeProfile().directTap = e.target.checked;
       saveStore();
     });
 
+    cfgPanelEl.querySelector('#sxc-cfg-newslot').addEventListener('click', function () {
+      openNewSlotPopover();
+    });
+
+    cfgPanelEl.querySelector('#sxc-cfg-slots').addEventListener('click', function () {
+      cfgOpen = false;
+      openPopover = 'profile';
+      slotFormMode = null;
+      slotDeleteConfirmId = null;
+      syncOverlayVisibility();
+    });
 
     cfgPanelEl.querySelector('#sxc-cfg-xcloud').addEventListener('click', function () {
       triggerSwitchPlatform('xcloud');
     });
 
-
     cfgPanelEl.querySelector('#sxc-cfg-gfn').addEventListener('click', function () {
       triggerSwitchPlatform('gfn');
     });
-
 
     cfgPanelEl.querySelector('#sxc-cfg-reload').addEventListener('click', function () {
       triggerReloadPage();
     });
 
-
     cfgPanelEl.querySelector('#sxc-cfg-reconnect').addEventListener('click', function () {
       installGamepadHook();
       fireGamepadConnected();
+      showToast('Pinged Xbox controller');
     });
-
 
     cfgPanelEl.querySelector('#sxc-cfg-close').addEventListener('click', function () {
       cfgOpen = false;
       syncOverlayVisibility();
     });
 
-
     host.appendChild(rootEl);
     syncCfgValues();
     renderButtons();
     syncOverlayVisibility();
   }
-
 
   function ensureMounted() {
     installGamepadHook();
@@ -2967,9 +3709,11 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   window.__SXC_MULTI_V4_SYNC = ensureMounted;
-
+  window.__SXC_ON_RESIZE = function () {
+    handleViewportResize();
+    setTimeout(handleViewportResize, 120);
+  };
 
   function handleFullscreenChange() {
     ensureMounted();
@@ -2982,18 +3726,18 @@ cat << 'EOF' > app/src/main/assets/controller.js
     }
   }
 
-
   document.addEventListener('DOMContentLoaded', ensureMounted);
   document.addEventListener('fullscreenchange', handleFullscreenChange);
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-  window.addEventListener('resize', function () {
-    if (leftStickTouchId === null) updateStickUI(false);
+  window.addEventListener('resize', handleViewportResize);
+  window.addEventListener('orientationchange', function () {
+    setTimeout(handleViewportResize, 80);
+    setTimeout(handleViewportResize, 240);
   });
   window.addEventListener('blur', releaseAllInputs);
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) releaseAllInputs();
   });
-
 
   setInterval(ensureMounted, 1500);
   ensureMounted();
